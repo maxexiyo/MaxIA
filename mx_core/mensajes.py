@@ -150,8 +150,10 @@ class MxMessage(_MxMsgBase):
         self._conv = int(m["conversation_id"])
         self.id = MX_OFFSET + self._mx_id
         self.author = MxUser(m.get("sender_id"), sender.get("name"), LINKS.discord_for(m.get("sender_id")))
-        self.guild = MxGuild(data.get("party_id"), data.get("party_name"), bridge.bot_user_id, bridge)
-        self.channel = MxChannel(bridge, self.guild, self._conv, data.get("channel_name"))
+        self.dm = bool(data.get("dm"))
+        self.guild = MxGuild(data.get("party_id"), data.get("party_name") or ("Mensajes directos" if self.dm else None), bridge.bot_user_id, bridge)
+        if self.dm: self.guild.id = MX_OFFSET + 10**12 + int(m.get("sender_id") or 0)      # un "servidor" propio por persona: memoria separada en cada MD
+        self.channel = MxChannel(bridge, self.guild, self._conv, data.get("channel_name") or ("MD" if self.dm else None))
         self.content = m.get("body") or ""
         self.clean_content = self.content
         self.attachments = [MxAttachment(bridge, a) for a in (m.get("attachments") or [])]      # fotos, audios, videos y archivos
@@ -210,5 +212,3 @@ class MxCtx:
     async def send_typing(self): await self.channel._bridge.mx_typing(self.channel._conv, True)
     async def fetch_message(self, msg_id): return await self.channel.fetch_message(msg_id)
     def typing(self): return self.channel.typing()
-
-

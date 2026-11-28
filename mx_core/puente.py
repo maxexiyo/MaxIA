@@ -507,6 +507,9 @@ class MaxengerBridge(commands.Cog):
             if inv is not None:                                     # "!max ..."
                 return await self._invocado(ai, msg, inv)
 
+            if msg.dm:                                               # mensaje directo: todo texto va a la IA, sin necesidad de mencionarla
+                if content: await ai.process_ai_request(msg, content)
+                return
             tts = self.bot.get_cog("TTS")                           # lector de mensajes en la sala de voz (si está activado)
             if tts is not None and self.vc is not None:
                 try: await tts.on_message(msg)
@@ -624,5 +627,3 @@ class MaxengerBridge(commands.Cog):
         except Exception as e:
             logger.error(f"❌ [Maxenger] Error en comando {cmd.qualified_name}: {type(e).__name__}: {e!r}")
             await enviar(f"❌ Error: {e}")
-
-
