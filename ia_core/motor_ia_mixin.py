@@ -341,7 +341,10 @@ class MotorIAMixin:
             cog_musica = next((c for c in self.bot.cogs.values() if hasattr(c, "agregar_desde_ia")), None)
             guild_obj = self.bot.get_guild(guild_id) if guild_id else None
             miembro = guild_obj.get_member(author_id) if guild_obj and author_id else None
-            if cog_musica is None:
+            if getattr(message, "_mx", False):                       # mensaje de Maxenger: suena en su sala de voz
+                puente = self.bot.get_cog("MaxengerBridge")
+                tool_result = await puente.agregar_desde_ia(message, canciones) if puente else "La música de Maxenger no está disponible."
+            elif cog_musica is None:
                 tool_result = "El módulo de música no está cargado ahorita, no pude poner nada."
             elif not guild_obj or not miembro:
                 tool_result = "La música solo funciona dentro de un servidor, no en DM."

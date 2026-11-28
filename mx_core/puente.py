@@ -4,6 +4,7 @@ from .enlace import MaxengerLink
 from .voz import SalaVoz, VistaResultados, VOZ_OK, LAVA_OK, YTDLP_OK
 from .voz_discord import MxVoiceClient
 from .ayuda import ayuda_general, ayuda_comando
+from .acciones_ia import accion_ia, agregar_canciones
 from .vinculos import AYUDA_ID_DISCORD, LINKS, RE_DISCORD_ID, RE_MX_ID, SILENCIOS_FILE, textos_vinculo
 from .voz import MAX_COLA, MUSICA, buscar_cancion, embed_agregada, embed_cancion
 from .fiesta import MxGuild
@@ -377,6 +378,19 @@ class MaxengerBridge(commands.Cog):
             return enviado
 
         ai.enviar_personaje = enviar_personaje
+
+        original_accion = ai.ejecutar_accion_bot
+
+        async def ejecutar_accion_bot(tool_name, tool_input, origen):
+            if not getattr(origen, "_mx", False):
+                return await original_accion(tool_name, tool_input, origen)
+            try:
+                return await accion_ia(self, tool_name, tool_input or {}, origen, ai)
+            except Exception as e:
+                print(f"⚠️ [Maxenger] Acción '{tool_name}' falló: {type(e).__name__}: {e}")
+                return f"No se pudo completar la acción ({type(e).__name__}). Dile que algo falló."
+
+        ai.ejecutar_accion_bot = ejecutar_accion_bot
         ai._mx_parcheado = True
 
     # ---------- Comandos (autocompletado en el chat de Maxenger) ----------
@@ -533,6 +547,10 @@ class MaxengerBridge(commands.Cog):
         estado, dato = LINKS.claim_from_mx(mx, int(arg))
         await msg.channel.send(textos_vinculo("mx", estado, dato, mx, arg), reply_to=msg)
 
+    async def agregar_desde_ia(self, msg, canciones):
+        """Tool agregar_canciones_musica de la IA, en la sala de voz de Maxenger de quien lo pidió."""
+        return await agregar_canciones(self, msg, canciones)
+
     async def _ayuda(self, msg, args):
         """!max help [comando]: los comandos reales que funcionan en Maxenger."""
         if args.strip():
@@ -606,3 +624,5 @@ class MaxengerBridge(commands.Cog):
         except Exception as e:
             logger.error(f"❌ [Maxenger] Error en comando {cmd.qualified_name}: {type(e).__name__}: {e!r}")
             await enviar(f"❌ Error: {e}")
+
+
