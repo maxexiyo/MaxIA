@@ -1244,6 +1244,11 @@ class Director:
         """Callback de la emisora: mantiene la cola con unos segmentos por delante."""
         if self._lock.locked():
             return
+        # 🛠️ Freno: si armar la programación falla (la IA no responde, no se encuentran canciones...), antes se reintentaba
+        # cada ~3 s sin parar: cada intento llama a la IA + búsquedas + Lavalink (se acababa la cuota y se saturaba el teléfono).
+        # Ahora, tras un intento sin resultados se espera 10 s, luego 20, 40... hasta 5 min, y se reinicia en cuanto algo sale bien.
+        if time.monotonic() < getattr(self, "_rellenar_pausa_hasta", 0.0):
+            return
         if not self._nodos_ok():                 # sin nodos de Lavalink: no se arma nada ni se gasta IA/TTS
             if not self._nodos_caidos:
                 self._nodos_caidos = True
@@ -1254,6 +1259,7 @@ class Director:
             logger.info("[radio] nodos de vuelta: sigo armando la programación")
         async with self._lock:
             intentos = 0
+            encolados = 0
             while (len(emisora.cola) < C.COLA_OBJETIVO or self._tiempo_en_cola() < MIN_SEGUNDOS_PREPARADOS) \
                     and emisora.corriendo and intentos < 4:
                 intentos += 1
@@ -1265,8 +1271,18 @@ class Director:
                     continue
                 if segs:
                     emisora.encolar(*segs)
+                    encolados += len(segs)
                 elif not self._nodos_ok():
                     break
+            if intentos and not encolados and emisora.corriendo and self._nodos_ok():
+                fallos = getattr(self, "_rellenar_fallos", 0) + 1
+                self._rellenar_fallos = fallos
+                espera = min(300.0, 10.0 * (2 ** (fallos - 1)))
+                self._rellenar_pausa_hasta = time.monotonic() + espera
+                logger.warning(f"[radio] no pude armar nada ({fallos} veces seguidas): pauso el armado {espera:.0f} s")
+            elif encolados:
+                self._rellenar_fallos = 0
+                self._rellenar_pausa_hasta = 0.0
             if random.random() < 0.1:
                 limpiar_cache()
 

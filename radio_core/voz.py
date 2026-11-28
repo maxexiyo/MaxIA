@@ -224,6 +224,7 @@ async def sintetizar_piper(texto: str):
     ruta = C.DIR_CACHE / f"voz_p_{h}.wav"
     if ruta.exists() and ruta.stat().st_size > 1000:
         return str(ruta)
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "piper", "-m", PIPER_MODELO, "-f", str(ruta), "--length-scale", PIPER_VELOCIDAD,
@@ -235,6 +236,12 @@ async def sintetizar_piper(texto: str):
         logger.warning(f"[radio] Piper falló: {err.decode(errors='ignore')[-200:]}")
     except Exception as e:
         logger.warning(f"[radio] Piper falló: {e!r}")
+        if proc is not None and proc.returncode is None:     # 🛠️ si se pasó el tiempo, Piper se quedaba vivo (proceso huérfano)
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
     try:
         ruta.unlink(missing_ok=True)
     except Exception:

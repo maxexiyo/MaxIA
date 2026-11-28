@@ -49,12 +49,12 @@ PROFILES_DIR = "server_profiles"
 # Antes era 5 (hasta 10 si se metía más gente) y por eso "se le olvidaba" lo que se acababa de hablar.
 # Ahora son 20 (hasta 40 si hay varias personas en la plática). Todo se puede cambiar desde el .env sin
 # tocar código. Súbelo si aún se le olvida; bájalo si Groq (el respaldo) empieza a quejarse de tokens.
-MEMORIA_CHAT_MIN_MENSAJES = _entero_env("MEMORIA_CHAT_MIN_MENSAJES", 20)
-MEMORIA_CHAT_MAX_MENSAJES = max(MEMORIA_CHAT_MIN_MENSAJES, _entero_env("MEMORIA_CHAT_MAX_MENSAJES", 40))
+MEMORIA_CHAT_MIN_MENSAJES = _entero_env("MEMORIA_CHAT_MIN_MENSAJES", 12)
+MEMORIA_CHAT_MAX_MENSAJES = max(MEMORIA_CHAT_MIN_MENSAJES, _entero_env("MEMORIA_CHAT_MAX_MENSAJES", 24))
 # Topes para que más memoria no se convierta en una factura de tokens: cada mensaje se recorta a este
 # largo, y si el total pasa el tope se descartan los MÁS VIEJOS (los recientes siempre se conservan).
 MEMORIA_CHAT_MAX_CHARS_MENSAJE = _entero_env("MEMORIA_CHAT_MAX_CHARS_MENSAJE", 700)
-MEMORIA_CHAT_MAX_CHARS_TOTAL = _entero_env("MEMORIA_CHAT_MAX_CHARS_TOTAL", 9000)
+MEMORIA_CHAT_MAX_CHARS_TOTAL = _entero_env("MEMORIA_CHAT_MAX_CHARS_TOTAL", 5500)
 
 # 🧠 Configuración de memoria de perfiles de usuario:
 # - Antes cada dato se cortaba a 150 caracteres (muy poco para listas largas, ej. artistas).
@@ -173,14 +173,14 @@ AMBIENT_ACTIVITY_WINDOW = 30      # segundos: ventana en la que contamos mensaje
 AMBIENT_ACTIVITY_THRESHOLD = 3    # mensajes dentro de esa ventana para considerar el canal "muy activo"
 AMBIENT_BATCH_SIZE = 20            # cuántos mensajes se juntan antes de evaluar en modo lote (entre 5 y 10)
 AMBIENT_BATCH_IDLE_FLUSH = 12     # segundos sin mensajes nuevos para soltar el lote pendiente aunque no se haya llenado
-AMBIENT_COOLDOWN_SECONDS = 180    # mínimo tiempo entre intervenciones ambientales por canal (súbelo/bájalo para que hable menos/más seguido)
+AMBIENT_COOLDOWN_SECONDS = 360    # mínimo tiempo entre intervenciones ambientales por canal (súbelo/bájalo para que hable menos/más seguido)
 
 
 # 🛠️ ANTI-AVALANCHA DEL MODO AMBIENTAL (parche):
 # Antes el bot evaluaba CADA mensaje con la IA (el filtro random era `<= 1`, o sea siempre pasaba) y el
 # único cooldown se activaba solo cuando el bot hablaba/reaccionaba; como casi siempre responde NADA, no había freno.
-AMBIENT_EVAL_PROBABILITY = 1.0     # prob. de evaluar un mensaje suelto (1.0 = todos, como estaba; baja a 0.3 para gastar menos)
-AMBIENT_MIN_EVAL_INTERVAL = 30     # seg mínimos entre evaluaciones por canal, haya hablado o no (sube a 60+ para gastar menos)
+AMBIENT_EVAL_PROBABILITY = float(os.getenv("AMBIENT_EVAL_PROBABILITY", "0.4"))   # prob. de evaluar un mensaje suelto (1.0 = todos; 0.4 gasta ~60% menos)
+AMBIENT_MIN_EVAL_INTERVAL = _entero_env("AMBIENT_MIN_EVAL_INTERVAL", 90)   # seg mínimos entre evaluaciones por canal, haya hablado o no
 
 
 # 🎭 PERSONAJES: cada personalidad se muestra en el server como una "persona" distinta (nombre + foto, vía webhook).
@@ -191,19 +191,30 @@ AMBIENT_MIN_EVAL_INTERVAL = 30     # seg mínimos entre evaluaciones por canal, 
 PERSONAJES_DEFAULT = {
     "max":  {"nombre": "Maxia",       "avatar": os.getenv("AVATAR_MAXIA", "")},
     "neko": {"nombre": "Neko Maxia",  "avatar": os.getenv("AVATAR_NEKO", "")},
-    "sexo": {"nombre": "Maxia Fatal", "avatar": os.getenv("AVATAR_SEXO", "")},
+    "sexo": {"nombre": "Maxia Cariñosa", "avatar": os.getenv("AVATAR_SEXO", "")},
     "yuri": {"nombre": "Yuri",        "avatar": os.getenv("AVATAR_YURI", "")},
+    "peru": {"nombre": "Maxia Peruana", "avatar": os.getenv("AVATAR_PERU", "")},
 }
 # 1 = los personajes distintos de "max" salen con su nombre y foto (webhook). 0 = todo sale con la cuenta del bot
 # (con el nombre del personaje en negritas al inicio).
 PERSONAJES_USAR_WEBHOOK = os.getenv("PERSONAJES_USAR_WEBHOOK", "1") != "0"
 
-# 🤪 MODO LOCO (!max loco on): todos los personajes conviven en el canal como si fueran usuarios distintos.
+# 🤪 MODO fiesta (!max fiesta on): todos los personajes conviven en el canal como si fueran usuarios distintos.
 # Frenos para que no se queden respondiéndose para siempre:
-LOCO_MAX_CADENA = _entero_env("LOCO_MAX_CADENA", 4)            # máx. mensajes SEGUIDOS de personajes sin que hable una persona real
-LOCO_MAX_TURNOS = _entero_env("LOCO_MAX_TURNOS", 2)            # máx. personajes que pueden hablar en una misma ronda
-LOCO_PROB_APORTE = float(os.getenv("LOCO_PROB_APORTE", "0.6"))        # prob. de que otro personaje aporte tras una respuesta por comando
-LOCO_PROB_CONTINUAR = float(os.getenv("LOCO_PROB_CONTINUAR", "0.7"))  # prob. base de que sigan platicando entre ellos
-LOCO_DECAIMIENTO = float(os.getenv("LOCO_DECAIMIENTO", "0.5"))        # cada mensaje seguido de personajes multiplica esa prob. por esto
-LOCO_ESPERA_MIN_S = _entero_env("LOCO_ESPERA_MIN_S", 6)               # segundos mínimos entre rondas en un mismo canal
+fiesta_MAX_CADENA = _entero_env("fiesta_MAX_CADENA", 3)            # máx. mensajes SEGUIDOS de personajes sin que hable una persona real
+fiesta_MAX_TURNOS = _entero_env("fiesta_MAX_TURNOS", 2)            # máx. personajes que pueden hablar en una misma ronda
+fiesta_PROB_APORTE = float(os.getenv("fiesta_PROB_APORTE", "0.3"))        # prob. de que otro personaje aporte tras una respuesta por comando
+fiesta_PROB_CONTINUAR = float(os.getenv("fiesta_PROB_CONTINUAR", "0.35"))  # prob. base de que sigan platicando entre ellos
+fiesta_DECAIMIENTO = float(os.getenv("fiesta_DECAIMIENTO", "0.4"))        # cada mensaje seguido de personajes multiplica esa prob. por esto
+fiesta_ESPERA_MIN_S = _entero_env("fiesta_ESPERA_MIN_S", 20)               # segundos mínimos entre rondas en un mismo canal
 
+
+
+# 💸 AUTO-APRENDIZAJE (guardar datos de la gente): antes cada mensaje largo de cualquiera gastaba UNA llamada extra a la IA
+# (en canales activos con modo ambiental eran decenas de llamadas por minuto). Ahora solo se intenta aprender si:
+#  - el mensaje tiene al menos AUTOLEARN_MIN_CHARS caracteres,
+#  - parece que dice algo personal/duradero (me gusta, soy, trabajo, escucho, le gusta...) -> AUTOLEARN_SOLO_SI_PARECE_DATO=0 para desactivar este filtro,
+#  - y esa persona no disparó otro aprendizaje hace menos de AUTOLEARN_INTERVALO_USUARIO segundos.
+AUTOLEARN_MIN_CHARS = _entero_env("AUTOLEARN_MIN_CHARS", 20)
+AUTOLEARN_INTERVALO_USUARIO = _entero_env("AUTOLEARN_INTERVALO_USUARIO", 120)
+AUTOLEARN_SOLO_SI_PARECE_DATO = os.getenv("AUTOLEARN_SOLO_SI_PARECE_DATO", "1") != "0"

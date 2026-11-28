@@ -209,8 +209,27 @@ async def _probar_nodo(sesion: aiohttp.ClientSession, cfg: dict, m: dict = None)
         return False, f"{type(e).__name__}"
 
 
+def _nodo_zombi(node) -> bool:
+    """True si el nodo NO está conectado y wavelink YA se rindió con él (no hay websocket vivo ni tarea de reconexión).
+    Cuando se agotan los reintentos, wavelink deja el nodo en el Pool con status CONNECTING para siempre y con sus
+    players dentro: antes eso hacía que el monitor creyera que 'wavelink sigue reconectándolo' y nunca lo
+    reemplazara (el bug que dejaba a TODOS los servidores sin música hasta reiniciar el bot)."""
+    if node.status == wavelink.NodeStatus.CONNECTED:
+        return False
+    ws = getattr(node, "_websocket", None)
+    if ws is None:
+        return True
+    try:
+        if ws.is_connected():
+            return False
+        tarea = getattr(ws, "keep_alive_task", None)
+        return tarea is None or tarea.done()
+    except Exception:
+        return True
+
+
 async def _sincronizar_pool(bot, idx: int, cfg: dict, sano: bool):
-    """Conecta/desconecta el nodo del Pool según su estado (sin tocar nodos con players)."""
+    """Conecta/desconecta el nodo del Pool según su estado (sin tocar nodos con players sanos)."""
     ident = f"node{idx}"
     node = wavelink.Pool.nodes.get(ident)
 
@@ -218,19 +237,19 @@ async def _sincronizar_pool(bot, idx: int, cfg: dict, sano: bool):
         if node is not None and node.status == wavelink.NodeStatus.CONNECTED:
             return
         if node is not None:
-            if node.players:
+            if node.players and not _nodo_zombi(node):
                 return                      # wavelink sigue intentando reconectarlo; no lo piso
             try:
-                await node.close(eject=True)
+                await node.close(eject=True)    # zombi: se tira junto con sus players muertos y se crea uno nuevo
             except Exception:
                 pass
-        nuevo = wavelink.Node(identifier=ident, uri=_uri_base(cfg), password=cfg["password"], retries=3)
+        nuevo = wavelink.Node(identifier=ident, uri=_uri_base(cfg), password=cfg["password"], retries=None)
         try:
             await wavelink.Pool.connect(nodes=[nuevo], client=bot)
         except Exception as e:
             logger.debug(f"No se pudo conectar el nodo {ident}: {type(e).__name__}: {e}")
     else:
-        if node is not None and not node.players:
+        if node is not None and (not node.players or _nodo_zombi(node)):
             try:
                 await node.close(eject=True)
             except Exception as e:

@@ -1,5 +1,5 @@
 """
-PersonajesMixin: las personalidades de la IA como "personas distintas" en el server (webhooks) y el MODO LOCO.
+PersonajesMixin: las personalidades de la IA como "personas distintas" en el server (webhooks) y el MODO fiesta.
 
 · Cada personalidad ("max", "neko", "sexo", "yuri") tiene un nombre y una foto. La normal ("max") habla con la
   cuenta del propio bot; las demás hablan por webhook, así que en el chat se ven como otro usuario más.
@@ -7,9 +7,9 @@ PersonajesMixin: las personalidades de la IA como "personas distintas" en el ser
   bot y el nombre del personaje en negritas: nunca se queda sin contestar.
 · Todos los personajes comparten LA MISMA memoria (chat_memory, perfiles, glosario...): en el historial cada
   mensaje queda guardado con el nombre de quien lo dijo.
-· MODO LOCO (!max loco on, requiere el modo ambiental activo para las intervenciones espontáneas): los personajes
+· MODO fiesta (!max fiesta on, requiere el modo ambiental activo para las intervenciones espontáneas): los personajes
   conviven en el canal como si fueran usuarios normales. La IA decide, en una sola "mesa", quién (si alguien) habla
-  y a quién le contesta (a una persona o a otro personaje). Frenos anti-bucle (ver LOCO_* en config.py):
+  y a quién le contesta (a una persona o a otro personaje). Frenos anti-bucle (ver fiesta_* en config.py):
   tope de mensajes seguidos entre personajes, probabilidad que baja con cada mensaje seguido, espera mínima entre
   rondas, una sola ronda a la vez por canal, y todo se reinicia en cuanto habla una persona real.
 """
@@ -24,12 +24,12 @@ import discord
 
 from ia_core.config import (
     PERSONAJES_DEFAULT, PERSONAJES_USAR_WEBHOOK,
-    LOCO_MAX_CADENA, LOCO_MAX_TURNOS, LOCO_PROB_APORTE, LOCO_PROB_CONTINUAR, LOCO_DECAIMIENTO, LOCO_ESPERA_MIN_S,
+    fiesta_MAX_CADENA, fiesta_MAX_TURNOS, fiesta_PROB_APORTE, fiesta_PROB_CONTINUAR, fiesta_DECAIMIENTO, fiesta_ESPERA_MIN_S,
 )
 
 NOMBRE_WEBHOOK = "MaxIA Personajes"
 NOMBRE_HISTORIAL_MAX = "MaxIA"      # nombre con el que SIEMPRE se guardó la personalidad normal en el historial
-ORDEN_PERSONAJES = ["max", "neko", "yuri", "sexo"]
+ORDEN_PERSONAJES = ["max", "neko", "yuri", "sexo", "peru"]
 
 
 class PersonajesMixin:
@@ -59,25 +59,25 @@ class PersonajesMixin:
         """Con qué nombre queda guardado en el historial lo que dice este personaje."""
         return NOMBRE_HISTORIAL_MAX if clave == "max" else self.pj_info(guild_id, clave)["nombre"]
 
-    # ───────────────────────── modo loco (interruptor por servidor) ─────────────────────────
-    def get_loco_mode(self, guild_id: int) -> bool:
+    # ───────────────────────── modo fiesta (interruptor por servidor) ─────────────────────────
+    def get_fiesta_mode(self, guild_id: int) -> bool:
         if not guild_id or guild_id < 0:
             return False
         try:
-            with open(os.path.join(self.get_server_dir(guild_id), "loco_mode.txt"), "r", encoding="utf-8") as f:
+            with open(os.path.join(self.get_server_dir(guild_id), "fiesta_mode.txt"), "r", encoding="utf-8") as f:
                 return f.read().strip().lower() == "on"
         except Exception:
             return False
 
-    def set_loco_mode(self, guild_id: int, enabled: bool):
+    def set_fiesta_mode(self, guild_id: int, enabled: bool):
         try:
-            with open(os.path.join(self.get_server_dir(guild_id), "loco_mode.txt"), "w", encoding="utf-8") as f:
+            with open(os.path.join(self.get_server_dir(guild_id), "fiesta_mode.txt"), "w", encoding="utf-8") as f:
                 f.write("on" if enabled else "off")
         except Exception as e:
-            print(f"⚠️ Error guardando el modo loco: {e}")
+            print(f"⚠️ Error guardando el modo fiesta: {e}")
 
-    def loco_activo(self, guild_id: int) -> bool:
-        return self.get_loco_mode(guild_id)
+    def fiesta_activo(self, guild_id: int) -> bool:
+        return self.get_fiesta_mode(guild_id)
 
     def personajes_disponibles(self, canal) -> list:
         """Claves de los personajes que pueden hablar en este canal (todos, en cualquier canal; la versión explícita
@@ -149,7 +149,9 @@ class PersonajesMixin:
             if wh is not None:
                 cuerpo = trozo
                 if i == 0 and responder_a is not None:
-                    cuerpo = f"-# ↪️ {responder_a.author.display_name}\n{trozo}"
+                    cita = re.sub(r"\s+", " ", responder_a.content or "").strip()
+                    cita = (cita[:60] + "…") if len(cita) > 60 else (cita or "[adjunto]")
+                    cuerpo = f"-# ↪️ [{responder_a.author.display_name}]({responder_a.jump_url}) {cita}\n{trozo}"
                 kw = dict(content=cuerpo[:2000], username=info["nombre"][:80], wait=True,
                           allowed_mentions=self.SIN_PINGS_MASIVOS)
                 if info.get("avatar"):
@@ -185,10 +187,8 @@ class PersonajesMixin:
 
     # ───────────────────────── memoria compartida ─────────────────────────
     def vista_para_personaje(self, historial: list, guild_id: int, clave: str) -> list:
-        """Con el modo loco ENCENDIDO, lo que dijeron los OTROS personajes se le presenta a este como si fuera de
-        otra persona (rol 'user'). Con el modo loco apagado todos los personajes son la misma IA: no se toca."""
-        if not self.loco_activo(guild_id):
-            return historial
+        """Con el modo fiesta ENCENDIDO, lo que dijeron los OTROS personajes se le presenta a este como si fuera de
+        otra persona (rol 'user'). Con el modo fiesta apagado todos los personajes son la misma IA: no se toca."""
         propio = self.nombre_historial(guild_id, clave)
         salida = []
         for m in historial:
@@ -199,78 +199,86 @@ class PersonajesMixin:
             salida.append(m)
         return salida
 
-    # ───────────────────────── modo loco ─────────────────────────
-    def _loco_st(self, channel_id: int) -> dict:
-        return self.__dict__.setdefault("_loco_estado", {}).setdefault(
+    # ───────────────────────── modo fiesta ─────────────────────────
+    def _fiesta_st(self, channel_id: int) -> dict:
+        return self.__dict__.setdefault("_fiesta_estado", {}).setdefault(
             channel_id, {"cadena": 0, "ocupado": False, "ultima": 0.0})
 
-    def loco_humano_hablo(self, channel_id: int):
+    def fiesta_humano_hablo(self, channel_id: int):
         """Habló una persona real: se reinicia la cuenta de mensajes seguidos entre personajes."""
-        self._loco_st(channel_id)["cadena"] = 0
+        self._fiesta_st(channel_id)["cadena"] = 0
 
-    def loco_tras_respuesta(self, canal, guild_id: int, clave: str):
-        """Un personaje acaba de contestar (comando, mención, intervención ambiental). Si el modo loco está
+    def fiesta_tras_respuesta(self, canal, guild_id: int, clave: str):
+        """Un personaje acaba de contestar (comando, mención, intervención ambiental). Si el modo fiesta está
         encendido, puede que otro personaje quiera aportar algo (como el modo ambiental, pero entre personajes)."""
-        if not self.loco_activo(guild_id):
+        if not self.fiesta_activo(guild_id):
             return
-        st = self._loco_st(canal.id)
+        st = self._fiesta_st(canal.id)
         st["cadena"] += 1
         st["ultima"] = time.monotonic()
-        if random.random() > LOCO_PROB_APORTE:
+        if random.random() > fiesta_PROB_APORTE:
             return
-        self._loco_lanzar(canal, guild_id, desde=clave)
+        self._fiesta_lanzar(canal, guild_id, desde=clave)
 
-    def _loco_lanzar(self, canal, guild_id: int, desde: str):
-        t = asyncio.get_running_loop().create_task(self.loco_evaluar(canal, guild_id, desde=desde, excluir={desde}))
-        tareas = self.__dict__.setdefault("_loco_tareas", set())
+    def _fiesta_lanzar(self, canal, guild_id: int, desde: str):
+        t = asyncio.get_running_loop().create_task(self.fiesta_evaluar(canal, guild_id, desde=desde, excluir={desde}))
+        tareas = self.__dict__.setdefault("_fiesta_tareas", set())
         tareas.add(t)
         t.add_done_callback(tareas.discard)
 
-    async def loco_on_humano(self, message: discord.Message, guild_id: int, channel_id: int):
-        """Mensaje de una persona en un canal con modo loco (y modo ambiental) activos."""
-        if not self._ambient_reservar_evaluacion(channel_id, "loco"):
+    async def fiesta_on_humano(self, message: discord.Message, guild_id: int, channel_id: int):
+        """Mensaje de una persona en un canal con modo fiesta (y modo ambiental) activos."""
+        if not self._ambient_reservar_evaluacion(channel_id, "fiesta"):
             return
-        await self.loco_evaluar(message.channel, guild_id, desde="humano")
+        await self.fiesta_evaluar(message.channel, guild_id, desde="humano")
 
-    async def loco_evaluar(self, canal, guild_id: int, *, desde: str, excluir=frozenset()):
-        """Una ronda de la mesa: la IA decide si habla algún personaje (máx. LOCO_MAX_TURNOS) y qué dice."""
-        st = self._loco_st(canal.id)
+    async def fiesta_evaluar(self, canal, guild_id: int, *, desde: str, excluir=frozenset()):
+        """Una ronda de la mesa: la IA decide si habla algún personaje (máx. fiesta_MAX_TURNOS) y qué dice."""
+        st = self._fiesta_st(canal.id)
         if st["ocupado"]:
             return
-        if desde != "humano" and st["cadena"] >= LOCO_MAX_CADENA:
+        if desde != "humano" and st.get("esperando"):
+            return                                   # ya hay una ronda de personajes esperando su turno en este canal
+        if desde != "humano" and st["cadena"] >= fiesta_MAX_CADENA:
             return
-        if desde != "humano" and random.random() > LOCO_PROB_CONTINUAR * (LOCO_DECAIMIENTO ** max(0, st["cadena"] - 1)):
+        if desde != "humano" and random.random() > fiesta_PROB_CONTINUAR * (fiesta_DECAIMIENTO ** max(0, st["cadena"] - 1)):
             return
-        if time.monotonic() - st["ultima"] < LOCO_ESPERA_MIN_S and desde != "humano":
-            await asyncio.sleep(LOCO_ESPERA_MIN_S)
+        if time.monotonic() - st["ultima"] < fiesta_ESPERA_MIN_S and desde != "humano":
+            st["esperando"] = True
+            try:
+                await asyncio.sleep(fiesta_ESPERA_MIN_S)
+            finally:
+                st["esperando"] = False
+            if st["ocupado"]:
+                return
         st["ocupado"] = True
         ultimo, hablo = None, False
         try:
             await asyncio.sleep(random.uniform(1.5, 3.5))                 # una pausa para que se sienta natural
-            if self.loco_activo(guild_id) is False:
+            if self.fiesta_activo(guild_id) is False:
                 return
-            turnos = await self._loco_pedir_turnos(canal, guild_id, desde, set(excluir), st["cadena"])
-            for clave, texto in turnos[:LOCO_MAX_TURNOS]:
-                if st["cadena"] >= LOCO_MAX_CADENA + (1 if desde == "humano" else 0):
+            turnos = await self._fiesta_pedir_turnos(canal, guild_id, desde, set(excluir), st["cadena"])
+            for clave, texto in turnos[:fiesta_MAX_TURNOS]:
+                if st["cadena"] >= fiesta_MAX_CADENA + (1 if desde == "humano" else 0):
                     break
                 try:
                     async with canal.typing():
                         await asyncio.sleep(min(4.0, 0.8 + len(texto) / 70))
                     await self.enviar_personaje(canal, texto, clave, guild_id=guild_id)
                 except Exception as e:
-                    print(f"⚠️ [Loco] No pude mandar el mensaje de {clave}: {type(e).__name__}: {e}")
+                    print(f"⚠️ [fiesta] No pude mandar el mensaje de {clave}: {type(e).__name__}: {e}")
                     break
                 st["cadena"] += 1
                 st["ultima"] = time.monotonic()
                 ultimo, hablo = clave, True
         except Exception as e:
-            print(f"⚠️ [Loco] Error en la ronda: {type(e).__name__}: {e}")
+            print(f"⚠️ [fiesta] Error en la ronda: {type(e).__name__}: {e}")
         finally:
             st["ocupado"] = False
-        if hablo and st["cadena"] < LOCO_MAX_CADENA:
-            self._loco_lanzar(canal, guild_id, desde=ultimo)               # la plática puede seguir (con probabilidad que baja)
+        if hablo and st["cadena"] < fiesta_MAX_CADENA:
+            self._fiesta_lanzar(canal, guild_id, desde=ultimo)               # la plática puede seguir (con probabilidad que baja)
 
-    async def _loco_pedir_turnos(self, canal, guild_id: int, desde: str, excluir: set, cadena: int) -> list:
+    async def _fiesta_pedir_turnos(self, canal, guild_id: int, desde: str, excluir: set, cadena: int) -> list:
         participantes = [c for c in self.personajes_disponibles(canal) if c not in excluir]
         if not participantes:
             return []
@@ -279,9 +287,18 @@ class PersonajesMixin:
             nombre = self.nombre_historial(guild_id, c)
             p = self.get_personality(guild_id, canal, clave=c)       # la versión que corresponde a ESTE canal
             estado = "" if c in participantes else " (acaba de hablar: ahora NO puede hablar)"
-            lineas_pj.append(f"- id «{c}»: {nombre}{estado}. {p['corta']}")
+            lineas_pj.append(f"- id «{c}»: {nombre}{estado}. {p['completa']} Estilo: {p['cierre']}")
         recientes = self.get_guild_memory(guild_id, canal.id, 15)
-        historial = "\n".join(f"[{u}]: {c}" for u, r, c in recientes) or "(sin historial)"
+        # Se marca quién es PERSONAJE (rol 'model') y quién es PERSONA, para que no se confundan los nombres
+        # (ej. la persona "max" con el personaje "Maxia"). También se saca quién habló al final y quiénes
+        # son las personas reales de la plática, para que cada quien conteste al correcto.
+        historial = "\n".join(f"[{u}{' (personaje)' if r == 'model' else ''}]: {c}" for u, r, c in recientes) or "(sin historial)"
+        personas = []
+        for u, r, c in recientes:
+            if r != "model" and u not in personas:
+                personas.append(u)
+        ultima_persona = next((u for u, r, c in reversed(recientes) if r != "model"), None)
+        ultima_linea = (f"{recientes[-1][0]}" if recientes else "")
         canal_nombre = getattr(canal, "name", "canal")
 
         sistema = (
@@ -292,16 +309,29 @@ class PersonajesMixin:
             "darle la razón, llevarle la contraria con cariño o ignorar todo. No es obligatorio que hable nadie: lo más "
             "normal es que no. Nada de repetir lo que ya se dijo ni de soltar datos random. Mensajes cortos (1 o 2 frases) "
             "y fieles a la forma de ser de cada uno. Nunca hables como asistente ni expliques reglas. "
+            "IMPORTANTE - no confundas a la gente: cada línea del historial dice entre corchetes QUIÉN la escribió de verdad. "
+            "Las marcadas '(personaje)' son de personajes; las demás son de personas reales. No le atribuyas a una persona lo "
+            "que dijo otra, y si le contestas a alguien llámalo por SU nombre (el que aparece en el historial), nunca por el "
+            "de otra persona; si no estás seguro de a quién le hablas, no uses nombres. Un nombre parecido a otro NO es la misma "
+            "persona (ej. 'max' es una persona, 'Maxia' es un personaje). "
+            "NO REPITAN LA MISMA IDEA: antes de hablar, lee las últimas líneas. Si alguien (persona o personaje) ya hizo ese "
+            "chiste, comentario o reacción (ej. 'ya se fue por sus Doritos', 'clásica fulana', 'seguro hace X'), NO lo repitas ni "
+            "lo parafrasees ni le agregues otra versión de lo mismo: o aportas algo DISTINTO (otro ángulo, una pregunta, una "
+            "anécdota propia, otro tema que cuadre con tu forma de ser) o te quedas callado. Está prohibido arrancar con la misma "
+            "fórmula que ya se usó ('Jajaja clásica...', 'Seguro...'). Cada personaje reacciona a LA PERSONA y a lo que ella dijo, no "
+            "a lo que acaba de decir otro personaje, y no basta con 'estar de acuerdo'. Lo normal es que hable UNO solo, o nadie; "
+            "dos personajes en la misma ronda solo si de verdad tienen cosas distintas que decir. "
+            "Cada personaje habla SOLO con su propio estilo: nunca mezcles muletillas, emojis ni forma de hablar entre personajes (ej. 'nya~' solo es de Neko, la timidez solo de Yuri). "
             f"{self.format_server_rules_context(guild_id)}"
         )
-        origen = ("Acaba de escribir una PERSONA (la última línea del historial)." if desde == "humano" else
-                  f"Acaba de hablar el personaje «{desde}» (la última línea del historial).")
+        origen = (f"Acaba de escribir la PERSONA «{ultima_persona or ultima_linea}» (la última línea del historial). Las personas reales en la plática son: {', '.join(personas) or 'nadie más'}." if desde == "humano" else
+                  f"Acaba de hablar el personaje «{desde}» (la última línea del historial); la última PERSONA real en escribir fue «{ultima_persona or 'nadie'}». Las personas reales en la plática son: {', '.join(personas) or 'nadie más'}.")
         prompt = (
             f"Canal #{canal_nombre}. Historial reciente (cada línea es [quien lo dijo]: mensaje):\n{historial}\n\n"
             f"{origen} Mensajes seguidos de personajes sin que hable una persona: {cadena}. "
             f"Mientras más seguidos, más natural es que ya nadie hable.\n\n"
             "Personajes:\n" + "\n".join(lineas_pj) + "\n\n"
-            f"Pueden hablar ahora SOLO: {', '.join(participantes)}. Máximo {LOCO_MAX_TURNOS} mensajes en total y cada personaje "
+            f"Pueden hablar ahora SOLO: {', '.join(participantes)}. Máximo {fiesta_MAX_TURNOS} mensajes en total y cada personaje "
             "una sola vez; el orden es el orden en que hablan.\n"
             'Responde ÚNICAMENTE con un JSON: {"turnos":[{"personaje":"<id>","mensaje":"<lo que dice>"}]}. '
             'Si nadie tiene algo que valga la pena decir, responde {"turnos":[]}.'
@@ -309,10 +339,10 @@ class PersonajesMixin:
         respuesta, _ = await self.request_gemini(sistema, [], prompt, [], guild_id=guild_id, channel_id=canal.id,
                                                  usar_tools=False, prioridad="baja")
         if not respuesta:
-            respuesta, _ = await self.request_groq(sistema, [], prompt, guild_id, canal.id, [], prioridad="baja")
-        return self._loco_parsear(respuesta, participantes, canal)
+            respuesta, _ = await self.request_groq(sistema, [], prompt, guild_id, canal.id, [], usar_tools=False, prioridad="baja")
+        return self._fiesta_parsear(respuesta, participantes, canal)
 
-    def _loco_parsear(self, respuesta, participantes: list, canal) -> list:
+    def _fiesta_parsear(self, respuesta, participantes: list, canal) -> list:
         if not respuesta:
             return []
         txt = re.sub(r"```(?:json)?", "", respuesta)

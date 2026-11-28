@@ -330,6 +330,7 @@ class BusquedaWebMixin:
 
     # ───────────────── Gemini con Google Search (usa tus mismas keys) ─────────────────
     _gemini_search_idx = 0
+    _gemini_busqueda_pausa_hasta = 0.0   # si las keys están agotadas (429), no se insiste con búsquedas por Gemini un rato
 
     @staticmethod
     def _parsear_respuesta_gemini(data: dict):
@@ -358,6 +359,8 @@ class BusquedaWebMixin:
             return None
         if not GEMINI_API_KEYS:
             return None
+        if time.monotonic() < BusquedaWebMixin._gemini_busqueda_pausa_hasta:
+            return None          # en pausa por cuota agotada: pasa directo al siguiente motor sin gastar requests
         body = {
             "contents": [{"parts": [{"text": (
                 "Busca en internet y responde en español, en máximo 120 palabras, con datos concretos y actuales. "
@@ -366,6 +369,7 @@ class BusquedaWebMixin:
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 400},
         }
         intentos = 0
+        n429 = 0
         async with aiohttp.ClientSession() as s:
             for modelo in GEMINI_MODELS_FALLBACK[:2]:
                 for _ in range(min(len(GEMINI_API_KEYS), 3)):
@@ -382,7 +386,12 @@ class BusquedaWebMixin:
                                 break   # respondió pero sin texto: no insistir con más keys
                             print(f"⚠️ Gemini búsqueda ({modelo}) status {r.status}")
                             if r.status == 429:
+                                n429 += 1
                                 BusquedaWebMixin._gemini_search_idx += 1   # key agotada: la siguiente
+                                if n429 >= 3:
+                                    BusquedaWebMixin._gemini_busqueda_pausa_hasta = time.monotonic() + 300
+                                    print("⏸️ Gemini búsqueda: 3 cuotas agotadas seguidas, se pausa 5 min.")
+                                    return None
                                 continue
                             break       # 404/503/otro: probar con el siguiente modelo
                     except Exception as e:

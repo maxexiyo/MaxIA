@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import logging
 import re
 import time
@@ -101,6 +102,21 @@ def nivel_prioridad(node) -> int:
         return len(NODOS_PRIORITARIOS)
 
 
+def nombre_nodo(node) -> str:
+    """Nombre corto del nodo para mostrarlo en el embed: Kasawa, Local, o el dominio del público (p. ej. triniumhost)."""
+    try:
+        host = LAVALINK_NODES_CONFIG[int(str(node.identifier).replace("node", ""))]["host"]
+    except Exception:
+        return str(getattr(node, "identifier", "?"))
+    low = host.lower()
+    if "kasawa" in low:
+        return "Kasawa"
+    if low in ("127.0.0.1", "localhost"):
+        return "Local"
+    partes = low.split(".")
+    return partes[-2] if len(partes) >= 2 and not low.replace(".", "").isdigit() else low
+
+
 def es_nodo_prioritario(node) -> bool:
     """True para cualquiera de los nodos de NODOS_PRIORITARIOS (kasawa o el local)."""
     return nivel_prioridad(node) < len(NODOS_PRIORITARIOS)
@@ -126,9 +142,13 @@ def _nodo_usable(node) -> bool:
     Termux está apagado, no tiene caso intentarlo)."""
     if node is None:
         return False
-    if node.status == wavelink.NodeStatus.CONNECTED:
-        return not (es_nodo_prioritario(node) and prioritario_enfriando(node))
-    return nivel_prioridad(node) == 0 and not prioritario_enfriando(node)
+    # FIX: antes kasawa (nivel 0) se daba por "usable" aunque NO estuviera conectado. Cuando su websocket moría y
+    # wavelink agotaba los reintentos, el nodo se quedaba muerto en el Pool pero get_nodo_conectado() lo seguía
+    # devolviendo: conectar_player() movía el player a ese nodo muerto (switch_node) y el bot entraba y salía
+    # del canal en TODOS los servidores hasta reiniciar. Ahora solo cuenta un nodo realmente CONNECTED.
+    if node.status != wavelink.NodeStatus.CONNECTED:
+        return False
+    return not (es_nodo_prioritario(node) and prioritario_enfriando(node))
 
 
 def _puntaje_nodo(idx: int) -> float:
@@ -326,35 +346,84 @@ async def limpiar_voz(guild):
         pass
 
 
+class _NodoRechazoVoz(Exception):
+    """El nodo rechazó la conexión de voz del player (wavelink lo desconectó al instante)."""
+
+
+async def _reciclar_nodo_sospechoso(node, guild_id: int, rechazo: bool):
+    """Se llama cuando falla la conexión de voz en `node`. Siempre enfría al nodo si es prioritario (para que el
+    siguiente intento use otro). Solo lo RECICLA (lo tira del Pool para que el monitor lo recree con sesión
+    nueva) si fue un rechazo claro del nodo y nadie más lo está usando: un simple timeout puede ser culpa de Discord
+    y no vale la pena tirar un nodo sano (eso lo dejaba sin nodos un buen rato y todo tardaba más)."""
+    try:
+        marcar_fallo_prioritario(node)
+        if rechazo and not [gid for gid in list(node.players) if gid != guild_id]:
+            logger.warning(f"♻️ Reciclando {node.identifier} (rechazó la conexión de voz y nadie más lo usa)")
+            await node.close(eject=True)
+            _pedir_revision_nodos()
+    except Exception as e:
+        logger.debug(f"No se pudo reciclar {getattr(node, 'identifier', '?')}: {e}")
+
+
+async def _conectar_en_nodo(channel, nodo):
+    """channel.connect() con el player creado directo en `nodo`, pero SIN esperar el timeout completo si el nodo
+    rechaza la conexión de voz: wavelink en ese caso se desconecta solo (guild.voice_client pasa a None) y el
+    connect se quedaba colgado hasta agotar el timeout (10 s por nodo malo)."""
+    guild = channel.guild
+    tarea = asyncio.ensure_future(
+        channel.connect(cls=functools.partial(MusicPlayer, nodes=[nodo]), timeout=10.0))
+    t0 = time.monotonic()
+    try:
+        while not tarea.done():
+            await asyncio.sleep(0.25)
+            if not tarea.done() and time.monotonic() - t0 > 1.0 and guild.voice_client is None:
+                raise _NodoRechazoVoz(f"{nodo.identifier} rechazó la conexión de voz")
+        return tarea.result()
+    finally:
+        if not tarea.done():
+            tarea.cancel()
+
+
 async def conectar_player(channel):
-    """Conecta un MusicPlayer al canal y lo asegura en un nodo realmente CONNECTED.
-    Si la conexión se cuelga (ChannelTimeoutException), limpia el estado zombi y reintenta una vez."""
+    """Conecta un MusicPlayer al canal DIRECTO en un nodo realmente CONNECTED (sin switch_node).
+    Prueba los nodos por orden de prioridad: si uno rechaza la conexión de voz (sesión vieja, etc.) lo recicla y
+    sigue con el siguiente, así un nodo malo ya no deja sin música a todos los servidores hasta reiniciar."""
     guild = channel.guild
     vc_viejo = guild.voice_client
     if vc_viejo is not None and not getattr(vc_viejo, 'connected', False):
         await limpiar_voz(guild)
 
+    candidatos = get_nodos_conectados()[:3]
+    if not candidatos:
+        _pedir_revision_nodos()
+        raise RuntimeError("No hay ningún servidor de música conectado en este momento")
+
     ultimo_error = None
-    vc = None
-    for intento in range(2):
+    for nodo in candidatos:
+        t0 = time.monotonic()
         try:
-            vc = await channel.connect(cls=MusicPlayer, timeout=15.0)
-            break
+            vc = await _conectar_en_nodo(channel, nodo)
+            if vc.node is not None and vc.node.status == wavelink.NodeStatus.CONNECTED:
+                return vc
+            raise RuntimeError(f"el player quedó en un nodo no conectado ({getattr(vc.node, 'identifier', '?')})")
         except Exception as e:
             ultimo_error = e
-            logger.debug(f"Intento {intento + 1} de conectar a voz falló: {e}")
+            logger.warning(f"Conectar a voz usando {nodo.identifier} falló en {time.monotonic() - t0:.1f}s: "
+                           f"{type(e).__name__}: {e} (session_id={getattr(nodo, 'session_id', None)}, "
+                           f"players={len(nodo.players)})")
             await limpiar_voz(guild)
-            await asyncio.sleep(1.5)
-    if vc is None:
-        raise ultimo_error
+            await _reciclar_nodo_sospechoso(nodo, guild.id, rechazo=isinstance(e, _NodoRechazoVoz))
+            await asyncio.sleep(0.5)
+    raise RuntimeError("No se pudo conectar a ningún servidor de música") from ultimo_error
 
-    nodo = get_nodo_conectado()
-    if nodo and vc.node != nodo:
-        try:
-            await vc.switch_node(nodo)
-        except Exception as e:
-            logger.debug(f"No se pudo cambiar al nodo {nodo.identifier}: {e}")
-    return vc
+
+def _pedir_revision_nodos():
+    """Despierta al monitor de salud para que revise/reconecte los nodos ya (import tardío: salud_nodos importa este módulo)."""
+    try:
+        from musica_core import salud_nodos
+        salud_nodos.forzar_revision()
+    except Exception:
+        pass
 
 
 async def _conectar_nodo_lavalink(bot, nodo: "wavelink.Node", resultados: list):

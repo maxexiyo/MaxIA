@@ -30,8 +30,10 @@ def check_similarity(cmd1: str, cmd2: str) -> bool:
     return normalize_command(cmd1) == normalize_command(cmd2)
 
 def format_variables(text: str, usuario: str = '', nombredelserver: str = '', 
-                    totalmiembros: int = 0, allmembers: int = 0) -> str:
+                    totalmiembros: int = 0, allmembers: int = 0,
+                    sancion: str = '', motivo: str = '', tiempo: str = '') -> str:
     """Reemplazar variables en mensajes personalizados"""
+    text = text.replace('[sancion]', sancion).replace('[motivo]', motivo).replace('[tiempo]', tiempo)
     text = text.replace('[usuario]', usuario)
     text = text.replace('[nombredelserver]', nombredelserver)
     text = text.replace('[totalmiembros]', str(totalmiembros))

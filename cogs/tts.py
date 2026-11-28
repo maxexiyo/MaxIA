@@ -651,7 +651,7 @@ class TTS(commands.Cog):
 
                 try:
                     guild = self.bot.get_guild(guild_id)
-                    voice_client = discord.utils.get(self.bot.voice_clients, guild=guild)
+                    voice_client = discord.utils.get(self.bot.voice_clients, guild=guild) or self._mx_vc(guild_id)
 
                     if not voice_client or not voice_client.is_connected():
                         synth_task.cancel()
@@ -966,6 +966,11 @@ class TTS(commands.Cog):
 
         await ctx.send('\n'.join(lines))
 
+    def _mx_vc(self, guild_id):
+        """Cliente de voz de las salas de Maxenger (mx_core), si la fiesta es de Maxenger."""
+        puente = self.bot.get_cog('MaxengerBridge')
+        return puente.voice_client_por_id(guild_id) if puente else None
+
     # ---------------- Lectura de mensajes ----------------
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -994,9 +999,10 @@ class TTS(commands.Cog):
         # Ignorar comandos del bot
         if message.content.startswith('!max'):
             return
-        ctx = await self.bot.get_context(message)
-        if ctx.valid:
-            return
+        if not getattr(message, '_mx', False):      # (los mensajes de Maxenger ya vienen sin comandos: invoked)
+            ctx = await self.bot.get_context(message)
+            if ctx.valid:
+                return
 
         # clean_content convierte menciones (<@id>) a nombres legibles
         text = clean_text(message.clean_content)

@@ -27,6 +27,7 @@ class Audio:
 
 async def duracion(ruta: str) -> float:
     """Duración en segundos de un archivo de audio (0.0 si no se pudo leer)."""
+    p = None
     try:
         p = await asyncio.create_subprocess_exec(
             C.FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ruta,
@@ -35,6 +36,12 @@ async def duracion(ruta: str) -> float:
         return float(out.decode().strip() or 0)
     except Exception as e:
         logger.warning(f"[mezcla] no pude medir {ruta}: {e!r}")
+        if p is not None and p.returncode is None:      # 🛠️ si se pasó el tiempo, el ffprobe se quedaba vivo (proceso huérfano)
+            try:
+                p.kill()
+                await p.wait()
+            except Exception:
+                pass
         return 0.0
 
 

@@ -16,6 +16,7 @@ from collections import deque
 
 from ia_core.config import (
     CREATOR_DISCORD_ID,
+    PERSONAJES_DEFAULT,
     AMBIENT_ACTIVITY_WINDOW,
     AMBIENT_ACTIVITY_THRESHOLD,
     AMBIENT_BATCH_SIZE,
@@ -64,6 +65,18 @@ class EventosMixin:
             else:
                 raw_history = self.get_auto_context(guild_id, channel_id)
 
+            # 🛠️ on_message ya guardó ESTE mensaje en el historial antes de llegar aquí, y además va como mensaje actual
+            # (full_prompt_text): la IA lo veía DOS veces (gastaba tokens y a veces lo tomaba por otro mensaje).
+            # Se quita del historial solo si es exactamente el mismo mensaje de la misma persona.
+            if raw_history and raw_history[-1].get("role") != "model":
+                _ult = raw_history[-1].get("content", "")
+                _pref = f"[{author_name}]: "
+                if _ult.startswith(_pref):
+                    _txt_ult = _ult[len(_pref):].rstrip("…").strip()
+                    _txt_act = self.limpiar_emojis_texto((message.content or "").strip())
+                    if _txt_ult and _txt_act.startswith(_txt_ult):
+                        raw_history = raw_history[:-1]
+
             # Mantener actualizado cómo se llama el usuario (global + en este servidor específico).
             # También se le pasa el username (el @handle chiquito) para poder detectar cambios de
             # nombre/apodo de forma confiable (ver save_user_names).
@@ -82,7 +95,7 @@ class EventosMixin:
             relevantes = self.get_relevant_profile_ids(message, author_id, prompt, user_profiles)
 
             if user_profiles:
-                profiles_context = "\n[MEMORIA DE USUARIOS relevantes a este mensaje]:\n"
+                profiles_context = "\n[MEMORIA DE USUARIOS relevantes a este mensaje - OJO: solo UNA persona es quien te escribe ahora y está marcada; las demás solo son mencionadas/citadas, NO les atribuyas lo que dice el mensaje actual]:\n"
                 for u_id, u_data in user_profiles.items():
                     if not isinstance(u_data, dict) or int(u_id) not in relevantes:
                         continue
@@ -103,6 +116,7 @@ class EventosMixin:
                     u_cumple = u_data.get("cumpleanos", {})
 
                     encabezado = f"- {u_name}"
+                    encabezado += " <-- ES QUIEN TE ESCRIBE AHORA" if int(u_id) == int(author_id) else " (otra persona, NO es quien te escribe)"
                     if u_nombre_pref_server:
                         encabezado += " (así pidió que le digan EN ESTE SERVER, úsalo aquí)"
                     elif u_nombre_preferido:
@@ -142,7 +156,7 @@ class EventosMixin:
                             nicknames_context += f"- {u_name} también se le dice: {', '.join(nicknames)}\n"
             
             # Si nadie relevante tenía algo que mostrar, no dejamos el encabezado suelto sin datos.
-            if profiles_context.strip() == "[MEMORIA DE USUARIOS relevantes a este mensaje]:":
+            if profiles_context.strip().endswith("mensaje actual]:"):
                 profiles_context = ""
 
             if nicknames_context:
@@ -152,8 +166,8 @@ class EventosMixin:
             glosario_context = ""
             glosario_dict = self.load_glosario()
             if glosario_dict:
-                # Se limita a los últimos 40 para no inflar el prompt sin control
-                ultimos_terminos = list(glosario_dict.items())[-40:]
+                # Se limita a los últimos 15 para no inflar el prompt sin control
+                ultimos_terminos = list(glosario_dict.items())[-15:]
                 glosario_context = "\n[GLOSARIO YA APRENDIDO - términos que ya conoces, NO los vuelvas a buscar]:\n" + \
                     "\n".join([f"- {k}: {v}" for k, v in ultimos_terminos])
 
@@ -169,7 +183,7 @@ class EventosMixin:
                     self.sync_guild_emojis(message.guild)
                     emojis_guardados = self.get_server_emojis(guild_id)
                 if emojis_guardados:
-                    nombres_emojis = ", ".join(f":{e['name']}:" for e in emojis_guardados[:60])
+                    nombres_emojis = ", ".join(f":{e['name']}:" for e in emojis_guardados[:40])
                     emojis_context = (
                         f"\n[EMOJIS PERSONALIZADOS DISPONIBLES en este server - SOLO puedes usar estos escribiendo "
                         f"exactamente ':nombre:', cualquier otro nombre que inventes NO existe y Discord lo mostrará como "
@@ -269,7 +283,7 @@ class EventosMixin:
 
             reglas_context = self.format_server_rules_context(guild_id) if message.guild else ""
             personalidad = self.get_personality(guild_id, message.channel, personaje)
-            # Con el modo loco encendido, lo que dijeron los OTROS personajes se ve como dicho por otra persona
+            # Con el modo fiesta encendido, lo que dijeron los OTROS personajes se ve como dicho por otra persona
             raw_history = self.vista_para_personaje(raw_history, guild_id, personalidad.get("clave", "max"))
 
             # ✅ Verificación REAL por Discord ID (no por nombre/apodo, que cualquiera puede copiar,
@@ -307,6 +321,7 @@ class EventosMixin:
                 f"{nicknames_context}\n"
                 f"{glosario_context}\n"
                 f"{emojis_context}"
+                f"⚠️ PERSONAJE: eres SOLO {personalidad['nombre']}. En el historial hay mensajes de OTROS personajes (Neko Maxia, Yuri, MaxIA, Maxia Fatal...) con otra forma de hablar: son otras personas, NO copies sus muletillas, emojis ni estilo ('nya~', 'senpai', timidez, doble sentido...). Habla únicamente con TU personalidad.\n"
                 "Dibujos: apoya y felicita. Emojis: solo si cuadra, máx 2-3.\n"
                 "⚠️ Revisa SIEMPRE el [NOMBRE] al inicio del mensaje: ese es quien habla, no confundas con quien mencionan "
                 f"('[Juan]: me gusta lo que hace Pedro' = habla Juan). '{personalidad['nombre']}' en el historial eres TÚ MISMA hablando antes - "
@@ -376,7 +391,7 @@ class EventosMixin:
             clave_pj = personalidad.get("clave", "max")
             await self.enviar_personaje(message.channel, response_text, clave_pj, responder_a=message,
                                         guardar=not is_nsfw, guild_id=guild_id)
-            self.loco_tras_respuesta(message.channel, guild_id, clave_pj)   # modo loco: otro personaje puede aportar
+            self.fiesta_tras_respuesta(message.channel, guild_id, clave_pj)   # modo fiesta: otro personaje puede aportar
 
             if not is_nsfw:
                 # 🧠 Contexto para el aprendizaje automático: últimos mensajes del canal + a qué se estaba
@@ -387,8 +402,9 @@ class EventosMixin:
                     contexto_aprendizaje = f"{contexto_aprendizaje}\n{reply_context_text}".strip()
                 asyncio.create_task(self.auto_learn_user_info(message.author.id, author_name, prompt, guild_id, contexto_aprendizaje))
 
-        except Exception as e: print(f"❌ Error grave procesando solicitud en `{server_name}` #{channel_name}: {type(e).__name__}: {e!r}")
-
+        except Exception as e: 
+            print(f"❌ Error grave procesando solicitud en `{server_name}` #{channel_name}: {type(e).__name__}: {e!r}")
+            import traceback; traceback.print_exc()
     @commands.Cog.listener()
     async def on_ready(self):
         # Al conectar, deja la mini BD de emojis de cada server al día por si hubo cambios
@@ -407,7 +423,7 @@ class EventosMixin:
         guild_id, channel_id = (message.guild.id if message.guild else -message.author.id), message.channel.id if message.channel else 0
         author_name, content = message.author.display_name, self.limpiar_emojis_texto(message.content.strip())
         if message.guild:
-            self.loco_humano_hablo(channel_id)      # habló una persona real: se reinicia la cuenta de mensajes seguidos entre personajes
+            self.fiesta_humano_hablo(channel_id)      # habló una persona real: se reinicia la cuenta de mensajes seguidos entre personajes
         is_nsfw = hasattr(message.channel, 'is_nsfw') and message.channel.is_nsfw()
 
         # ✅ Rastrear nombre/username en TODOS los mensajes (no solo cuando el bot responde), para
@@ -477,8 +493,8 @@ class EventosMixin:
                 # Solo si el admin lo activó con !participar on, y no es un comando ni mención directa.
                 # Si el canal está muy activo, esto agrupa varios mensajes y evalúa por lote en vez
                 # de llamar a la IA en cada mensaje (ver handle_ambient_activity).
-                if self.loco_activo(guild_id):
-                    asyncio.create_task(self.loco_on_humano(message, guild_id, channel_id))     # 🤪 modo loco: la mesa de personajes
+                if self.fiesta_activo(guild_id):
+                    asyncio.create_task(self.fiesta_on_humano(message, guild_id, channel_id))     # 🤪 modo fiesta: la mesa de personajes
                 else:
                     asyncio.create_task(self.handle_ambient_activity(message, guild_id, channel_id))
 
@@ -500,12 +516,12 @@ class EventosMixin:
 
             print(f"🔔 [Mención por nombre] Detectado 'maxia' en el mensaje de {author_name} en `{server_name}` #{channel_name}, evaluando...")
 
-            recent = self.get_guild_memory(guild_id, channel_id, 8)
-            historial_texto = "\n".join([f"{u}: {c}" for u, r, c in recent]) if recent else "(sin historial previo)"
+            recent = self.get_guild_memory(guild_id, channel_id, 6)
+            historial_texto = "\n".join([f"[{u}]: {c}" for u, r, c in recent]) if recent else "(sin historial previo)"
 
             personalidad = self.get_personality(guild_id, message.channel)
             prompt_eval = (
-                f"Plática reciente del canal #{channel_name}:\n{historial_texto}\n\n"
+                f"Plática reciente del canal #{channel_name} (cada línea trae [Nombre]: quien la escribió; {self._nombres_bot_texto(guild_id)} son el bot, NO usuarios):\n{historial_texto}\n\n"
                 f"Último mensaje de {author_name}: '{self.limpiar_emojis_texto(message.content.strip())}'\n\n"
                 f"Eres {personalidad['nombre']}. En ese último mensaje mencionaron tu nombre ('maxia') pero SIN arrobarte de verdad. "
                 f"Puede que te estén hablando indirectamente (ej. pregunta o comentario dirigido a ti), o que solo estén "
@@ -524,9 +540,9 @@ class EventosMixin:
                 f"{self.format_server_rules_context(guild_id) if message.guild else ''}"
             )
 
-            respuesta, _ = await self.request_gemini(system_eval, [], prompt_eval, guild_id=guild_id, channel_id=channel_id, usar_tools=True, target_message=message)
+            respuesta, _ = await self.request_gemini(system_eval, [], prompt_eval, guild_id=guild_id, channel_id=channel_id, usar_tools=False, target_message=message)
             if not respuesta:
-                respuesta, _ = await self.request_groq(system_eval, [], prompt_eval, guild_id, channel_id, [], target_message=message)
+                respuesta, _ = await self.request_groq(system_eval, [], prompt_eval, guild_id, channel_id, [], usar_tools=False, target_message=message)
             respuesta_limpia = self.clean_ai_response(respuesta) if respuesta else ""
             respuesta_limpia = self.format_custom_emojis(respuesta_limpia, message.guild)
             if self.es_respuesta_meta_ambiental(respuesta_limpia):
@@ -540,7 +556,7 @@ class EventosMixin:
                 clave_pj = personalidad.get("clave", "max")
                 async with message.channel.typing():
                     await self.enviar_personaje(message.channel, respuesta_limpia, clave_pj, responder_a=message, guild_id=guild_id)
-                self.loco_tras_respuesta(message.channel, guild_id, clave_pj)
+                self.fiesta_tras_respuesta(message.channel, guild_id, clave_pj)
                 print(f"🗣️ [Mención por nombre] SÍ contestó en `{server_name}` #{channel_name}")
             else:
                 print(f"🤐 [Mención por nombre] Decidió NO contestar en `{server_name}` #{channel_name} (solo hablaban de él)")
@@ -549,6 +565,20 @@ class EventosMixin:
             asyncio.create_task(self.auto_learn_user_info(message.author.id, author_name, self.limpiar_emojis_texto(message.content.strip()), guild_id, historial_texto))
         except Exception as e:
             print(f"⚠️ Error evaluando mención por nombre: {e}")
+
+    def _nombres_bot_texto(self, guild_id: int = 0) -> str:
+        """Todos los nombres con los que el bot (ella misma y sus otras personalidades) aparece en el historial.
+        Antes los prompts del modo ambiental solo decían que '[MaxIA]' era ella; con personalidades (Maxia, Neko Maxia,
+        Yuri...) el historial trae esos nombres y el modelo los tomaba por otros usuarios -> confundía quién dijo qué."""
+        nombres = ["MaxIA"]
+        for clave in PERSONAJES_DEFAULT:
+            try:
+                n = (self.pj_info(guild_id, clave).get("nombre") or "").strip()
+            except Exception:
+                n = (PERSONAJES_DEFAULT[clave].get("nombre") or "").strip()
+            if n and n not in nombres:
+                nombres.append(n)
+        return ", ".join(f"[{n}]" for n in nombres)
 
     def _ambient_reservar_evaluacion(self, channel_id: int, tipo: str = "suelto") -> bool:
         """🛠️ Freno por canal para el modo ambiental. Antes el único cooldown se activaba cuando el bot
@@ -684,11 +714,11 @@ class EventosMixin:
                 imagenes.extend(await self.get_message_images(m["message"]))
             imagenes = imagenes[:3]
 
-            recent = self.get_guild_memory(guild_id, channel_id, 8)
-            historial_previo = "\n".join([f"{u}: {c}" for u, r, c in recent]) if recent else ""
+            recent = self.get_guild_memory(guild_id, channel_id, 6)
+            historial_previo = "\n".join([f"[{u}]: {c}" for u, r, c in recent]) if recent else ""
 
             prompt_eval = (
-                (f"Plática de antes (para contexto, ÚSALA SOLO si de verdad tiene que ver con lo que se está "
+                (f"Plática de antes ({self._nombres_bot_texto(guild_id)} son el bot, no usuarios; para contexto, ÚSALA SOLO si de verdad tiene que ver con lo que se está "
                  f"hablando ahora - si es de otro tema, ignórala por completo para no decir algo sin sentido):\n{historial_previo}\n\n" if historial_previo else "")
                 + f"El canal #{channel_name} estuvo muy activo y se juntaron estos mensajes seguidos ({motivo}). "
                 f"Respeta EXACTAMENTE quién dijo cada línea, no mezcles ni le atribuyas cosas a la persona equivocada:\n{historial_lote}\n\n"
@@ -717,10 +747,10 @@ class EventosMixin:
             )
 
             print(f"🤖 [Modo Ambiental] Evaluando LOTE de {len(batch)} mensajes en `{server_name}` #{channel_name} ({motivo})...")
-            respuesta, _ = await self.request_gemini(system_eval, [], prompt_eval, imagenes, guild_id=guild_id, channel_id=channel_id, usar_tools=True, target_message=last_message, prioridad="baja")
+            respuesta, _ = await self.request_gemini(system_eval, [], prompt_eval, imagenes, guild_id=guild_id, channel_id=channel_id, usar_tools=False, target_message=last_message, prioridad="baja")
             if not respuesta:
                 print(f"⚠️ [Modo Ambiental] Gemini falló/agotado evaluando el lote en `{server_name}` #{channel_name}. Probando Groq como respaldo...")
-                respuesta, _ = await self.request_groq(system_eval, [], prompt_eval, guild_id, channel_id, imagenes, target_message=last_message, prioridad="baja")
+                respuesta, _ = await self.request_groq(system_eval, [], prompt_eval, guild_id, channel_id, imagenes, usar_tools=False, target_message=last_message, prioridad="baja")
             respuesta_limpia = self.clean_ai_response(respuesta) if respuesta else ""
             respuesta_limpia = self.format_custom_emojis(respuesta_limpia, last_message.guild)
             if self.es_respuesta_meta_ambiental(respuesta_limpia):
@@ -734,7 +764,7 @@ class EventosMixin:
                 clave_pj = personalidad.get("clave", "max")
                 async with last_message.channel.typing():
                     await self.enviar_personaje(last_message.channel, respuesta_limpia, clave_pj, guild_id=guild_id)
-                self.loco_tras_respuesta(last_message.channel, guild_id, clave_pj)
+                self.fiesta_tras_respuesta(last_message.channel, guild_id, clave_pj)
                 print(f"🗣️ [Modo Ambiental] La IA SÍ decidió hablar tras el lote en `{server_name}` #{channel_name}")
             else:
                 print(f"🤐 [Modo Ambiental] La IA decidió NO decir nada tras el lote en `{server_name}` #{channel_name}")
@@ -777,7 +807,7 @@ class EventosMixin:
             # por completo y solo veía el texto).
             imagenes = await self.get_message_images(message)
 
-            recent = self.get_guild_memory(guild_id, channel_id, 8)
+            recent = self.get_guild_memory(guild_id, channel_id, 6)
             if not recent:
                 print(f"🎲 [Modo Ambiental] Se descarta en `{server_name}` #{channel_name}: no hay historial reciente")
                 return
@@ -786,7 +816,7 @@ class EventosMixin:
             prompt_eval = (
                 f"Canal #{channel_name} (últimos mensajes, para contexto - úsalos SOLO si tienen que ver con el "
                 f"mensaje de ahorita; si es de otro tema, ignóralos para no responder algo sin sentido. [Nombre]: es "
-                f"quien escribió esa línea de verdad, y '[MaxIA]' ahí eres tú misma hablando antes, no otra persona):\n{historial_texto}\n"
+                f"quien escribió esa línea de verdad. Las líneas con {self._nombres_bot_texto(guild_id)} son TUYAS o de tus otras personalidades (el bot), NO usuarios):\n{historial_texto}\n"
                 + (f"[{message.author.display_name} adjuntó {'una foto/imagen real' if len(imagenes) == 1 else f'{len(imagenes)} fotos/imágenes reales'} (no un emoji), analízala(s) también]\n" if imagenes else "")
                 + f"Decide si te metes (SOLO si es una broma, corrección o comentario que de verdad venga al caso con lo que se está hablando) o no.\n"
                 f"NO sueltes datos curiosos, trivia random ni información que no venga a cuento aunque sea interesante.\n"
@@ -807,10 +837,10 @@ class EventosMixin:
             )
 
             print(f"🤖 [Modo Ambiental] Preguntándole a la IA si vale la pena hablar en `{server_name}` #{channel_name}...")
-            respuesta, _ = await self.request_gemini(system_eval, [], prompt_eval, imagenes, guild_id=guild_id, channel_id=channel_id, usar_tools=True, target_message=message, prioridad="baja")
+            respuesta, _ = await self.request_gemini(system_eval, [], prompt_eval, imagenes, guild_id=guild_id, channel_id=channel_id, usar_tools=False, target_message=message, prioridad="baja")
             if not respuesta:
                 print(f"⚠️ [Modo Ambiental] Gemini falló/agotado en `{server_name}` #{channel_name}. Probando Groq como respaldo...")
-                respuesta, _ = await self.request_groq(system_eval, [], prompt_eval, guild_id, channel_id, imagenes, target_message=message, prioridad="baja")
+                respuesta, _ = await self.request_groq(system_eval, [], prompt_eval, guild_id, channel_id, imagenes, usar_tools=False, target_message=message, prioridad="baja")
             respuesta_limpia = self.clean_ai_response(respuesta) if respuesta else ""
             respuesta_limpia = self.format_custom_emojis(respuesta_limpia, message.guild)
             if self.es_respuesta_meta_ambiental(respuesta_limpia):
@@ -824,7 +854,7 @@ class EventosMixin:
                 clave_pj = personalidad.get("clave", "max")
                 async with message.channel.typing():
                     await self.enviar_personaje(message.channel, respuesta_limpia, clave_pj, guild_id=guild_id)
-                self.loco_tras_respuesta(message.channel, guild_id, clave_pj)
+                self.fiesta_tras_respuesta(message.channel, guild_id, clave_pj)
                 print(f"🗣️ [Modo Ambiental] La IA SÍ decidió hablar en `{server_name}` #{channel_name}")
             else:
                 print(f"🤐 [Modo Ambiental] La IA decidió NO decir nada en `{server_name}` #{channel_name}")

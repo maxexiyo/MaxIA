@@ -8,6 +8,20 @@ from musica_core.nodos import buscar_tracks_con_fallback
 logger = logging.getLogger(__name__)
 
 
+def portada_de(entry):
+    """Portada del track. Muchos nodos de Lavalink devuelven artwork=None (sobre todo en ytmsearch:), y sin
+    portada el embed no tiene foto ni color. Si no viene, se arma con el id del video de YouTube."""
+    art = getattr(entry, "artwork", None)
+    if art:
+        return art
+    ident = getattr(entry, "identifier", None) or ""
+    uri = getattr(entry, "uri", None) or ""
+    m = re.search(r"(?:v=|youtu\.be/)([\w-]{11})", uri)
+    vid = m.group(1) if m else (ident if re.fullmatch(r"[\w-]{11}", ident) else None)
+    return f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg" if vid else None
+
+
+
 class YTMusicSource:
     """Fuente de audio usando Wavelink/Lavalink (sin yt-dlp ni ytmusicapi)"""
     def __init__(self, *, data, volume=0.5):
@@ -45,7 +59,7 @@ class YTMusicSource:
                 'title': entry.title or 'Desconocido',
                 'uploader': entry.author or 'Artista Desconocido',
                 'duration': (entry.length or 0) // 1000,
-                'thumbnail': entry.artwork,
+                'thumbnail': portada_de(entry),
                 'url': entry.uri or query,
                 'query': query,
                 'requester': ctx.author
@@ -86,7 +100,7 @@ class YTMusicSource:
                     'title': entry.title or 'Desconocido',
                     'uploader': entry.author or 'Artista Desconocido',
                     'duration': (entry.length or 0) // 1000,
-                    'thumbnail': entry.artwork,
+                    'thumbnail': portada_de(entry),
                     'url': entry.uri or f"ytsearch:{original_query}",
                     'query': original_query,
                     'requester': ctx.author

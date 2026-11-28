@@ -27,10 +27,11 @@ from musica_core.nodos import (
     get_nodo_conectado,
     get_nodos_conectados,
     marcar_nodo_enfermo,
+    nombre_nodo,
     conectar_player,
     limpiar_voz,
 )
-from musica_core.fuentes import YTMusicSource
+from musica_core.fuentes import YTMusicSource, portada_de
 from musica_core.bromas import broma_fallo_ia
 from musica_core.salud_nodos import iniciar_monitor, detener_monitor
 from musica_core.views import (
@@ -335,6 +336,16 @@ class Music(commands.Cog):
         allowed_list = [int(uid) for uid in allowed_djs.split(',') if uid.isdigit()]
         return member.id in allowed_list
 
+    def motivo_sin_control(self, member, voice_client, accion: str = "usar los controles") -> str:
+        """Mensaje de rechazo que dice la causa REAL (antes siempre decía 'los permisos están desactivados',
+        incluso cuando el problema era que la persona no estaba en la llamada o el bot no estaba conectado)."""
+        nombre = get_user_display_name(member)
+        if not voice_client or not voice_client.channel:
+            return "❌ El bot no está en un canal de voz."
+        if not member.voice or member.voice.channel != voice_client.channel:
+            return f"❌ {nombre}, debes estar en el mismo canal de voz que el bot para {accion}."
+        return f"❌ {nombre}, no tienes permisos para {accion}."
+
     def generate_progress_bar(self, current_sec, total_sec):
         if not total_sec or total_sec <= 0:
             return "🔴 ▬▬▬▬▬▬▬▬▬▬▬▬▬ [EN VIVO]"
@@ -464,7 +475,11 @@ class Music(commands.Cog):
         if track.get('thumbnail'):
             embed.set_thumbnail(url=track['thumbnail'])
         
-        embed.set_footer(text="Conectado vía YouTube Music API")
+        try:        # nodo de Lavalink al que está conectado el player ahorita (se actualiza solo si hay failover)
+            nodo = getattr(ctx.guild.voice_client, "node", None)
+        except Exception:
+            nodo = None
+        embed.set_footer(text=f"🎧 Nodo: {nombre_nodo(nodo)}" if nodo else "🎧 Nodo: —")
         return embed
 
     def create_added_embed(self, track, position):
@@ -515,7 +530,7 @@ class Music(commands.Cog):
                     'title': entry.title or 'Desconocido',
                     'uploader': entry.author or 'Artista Desconocido',
                     'duration': (entry.length or 0) // 1000,
-                    'thumbnail': entry.artwork,
+                    'thumbnail': portada_de(entry),
                     'url': entry.uri or f"https://www.youtube.com/watch?v={vid}",
                     'query': f"https://www.youtube.com/watch?v={vid}",
                 })
@@ -657,6 +672,7 @@ class Music(commands.Cog):
 
             track = queue.pop(0)
             self.current[guild_id] = track
+            self.skip_votes.pop(guild_id, None)    # votos de la canción anterior no cuentan para la nueva
             self.save_queue_to_db(guild_id)
 
             try:
@@ -1568,7 +1584,7 @@ class Music(commands.Cog):
 
         current = self.current.get(guild_id)
         if not self.has_control_permission(guild_id, ctx.author, current, ctx.voice_client):
-            await ctx.send(f"❌ {get_user_display_name(ctx.author)}, no tienes permisos para regresar la canción.")
+            await ctx.send(self.motivo_sin_control(ctx.author, ctx.voice_client, "regresar la canción"))
             return
 
         if guild_id not in self.history or not self.history[guild_id]:
@@ -1641,7 +1657,7 @@ class Music(commands.Cog):
         guild_id = ctx.guild.id
         current = self.current.get(guild_id)
         if not self.has_control_permission(guild_id, ctx.author, current, ctx.voice_client):
-            await ctx.send(f"❌ {get_user_display_name(ctx.author)}, los permisos de pausa están desactivados.")
+            await ctx.send(self.motivo_sin_control(ctx.author, ctx.voice_client, "pausar la música"))
             return
         if not ctx.voice_client or not ctx.voice_client.is_playing():
             await ctx.send("❌ No hay nada reproduciéndose.")
@@ -1655,7 +1671,7 @@ class Music(commands.Cog):
         guild_id = ctx.guild.id
         current = self.current.get(guild_id)
         if not self.has_control_permission(guild_id, ctx.author, current, ctx.voice_client):
-            await ctx.send(f"❌ {get_user_display_name(ctx.author)}, los permisos de reanudar están desactivados.")
+            await ctx.send(self.motivo_sin_control(ctx.author, ctx.voice_client, "reanudar la música"))
             return
         if not ctx.voice_client or not ctx.voice_client.is_paused():
             await ctx.send("❌ La música no está pausada.")
@@ -1667,6 +1683,14 @@ class Music(commands.Cog):
     @commands.hybrid_command(name='stop', aliases=['leave', 'dc'])
     async def stop(self, ctx):
         guild_id = ctx.guild.id
+        vc = ctx.voice_client
+        autor = getattr(ctx, 'author', None)     # llamadas internas (otros cogs) sin autor: no se pide permiso
+        if vc and autor is not None:
+            canal_vacio = not any(not m.bot for m in getattr(vc.channel, 'members', []))
+            if not canal_vacio and not self.has_control_permission(guild_id, autor, self.current.get(guild_id), vc):
+                await ctx.send(self.motivo_sin_control(autor, vc, "desconectar al bot"))
+                return
+        self.skip_votes.pop(guild_id, None)
         if guild_id in self.update_tasks and self.update_tasks[guild_id]:
             self.update_tasks[guild_id].cancel()
         if guild_id in self.queues:

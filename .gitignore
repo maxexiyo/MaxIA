@@ -1,16 +1,63 @@
-vosk_model/
+# ===== Secretos (NUNCA al repo) =====
 .env
-*.db
-*.sqlite
+.env.*
+!.env.example
+*.env
 oauth.json
 browser.json
 cookies*.txt
+*.pem
+*.key
+credentials*.json
+client_secret*.json
+service_account*.json
+token*.json
+
+# ===== Bases de datos y datos de usuarios =====
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+database/
+data/
+server_profiles/
 ignored_channels.txt
+
+# ===== Datos que genera el bot al correr =====
+maxenger_links.json
+maxenger_silencios.json
+brave_uso.json
+vigilante_estado.json
+*.log
+logs/
+
+# ===== Texto suelto (pero sin perder requirements) =====
 *.txt
+!requirements.txt
+!requirements-*.txt
+
+# ===== Modelos, música y binarios =====
+vosk_model/
+Lavalink.jar
+lavalink/
+*.mp3
+*.opus
+*.webm
+*.m4a
+*.wav
+*.ogg
+a.out
+
+# ===== Python y editores =====
 __pycache__/
 *.pyc
 venv/
-*.log
-server_profiles/
-database/
-a.out
+.venv/
+env/
+*.egg-info/
+.pytest_cache/
+.idea/
+.vscode/
+.DS_Store

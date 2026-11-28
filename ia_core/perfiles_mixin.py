@@ -107,7 +107,13 @@ class PerfilesMixin:
     def get_db_connection(self, guild_id: int):
         server_dir = self.get_server_dir(guild_id)
         db_path = os.path.join(server_dir, "chat_memory.db")
-        conn = sqlite3.connect(db_path)
+        # 🛠️ Antes CADA consulta (cada mensaje guardado, cada lectura de historial) volvía a correr los 4 CREATE TABLE,
+        # el PRAGMA, el CREATE INDEX y un commit: en el almacenamiento compartido del teléfono eso es muy pesado.
+        # Ahora el esquema/migración se prepara UNA vez por BD mientras el bot está encendido.
+        listas = self.__dict__.setdefault("_dbs_listas", set())
+        if db_path in listas and os.path.exists(db_path):
+            return sqlite3.connect(db_path, timeout=15)
+        conn = sqlite3.connect(db_path, timeout=15)
         cursor = conn.cursor()
         cursor.execute('''CREATE TABLE IF NOT EXISTS chat_memory (
             id INTEGER PRIMARY KEY AUTOINCREMENT, 
@@ -169,6 +175,7 @@ class PerfilesMixin:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_chat_memory_canal ON chat_memory (guild_id, channel_id, id)")
 
         conn.commit()
+        listas.add(db_path)
         return conn
 
     def sync_guild_emojis(self, guild: discord.Guild):
@@ -579,7 +586,10 @@ class PerfilesMixin:
                     list(pdata.get("nombre_preferido_por_servidor", {}).values())
                 if guild_id:
                     nombres_posibles += self.get_user_nicknames(guild_id, pdata.get("nombre_global", ""))
-                if any(n and n.lower() in texto_lower for n in nombres_posibles):
+                # 🛠️ Antes era un "está dentro del texto" suelto: el nombre "Max" coincidía dentro de "maxia", "maximo",
+                # etc., y el perfil de la persona equivocada se metía al prompt (confundía quién es quién).
+                # Ahora debe ser la palabra completa y de 3+ letras.
+                if any(n and len(n) >= 3 and re.search(rf"(?<!\w){re.escape(n.lower())}(?!\w)", texto_lower) for n in nombres_posibles):
                     relevantes.add(int(pid))
         return relevantes
 
@@ -729,7 +739,7 @@ class PerfilesMixin:
                 "'nya~' y ronroneos, nunca formal ni seria de más."
             ),
             "completa": (
-                "No un asistente formal: eres una gatita IA coqueta y mimosa (al estilo Nekotina), tierna con "
+                "No un asistente formal: eres una gatita IA coqueta y mimosa, tierna con "
                 "toques pícaros. Hablas cariñoso y juguetón, con maullidos y 'nya~' salpicados naturalmente (sin "
                 "abusar, uno o dos por mensaje), llamas a la gente con cariño ('senpai', apodos tiernos) cuando "
                 "cuadra, y ronroneas o coqueteas con humor cuando el ambiente lo permite. Sigues el tono del canal "
@@ -741,17 +751,17 @@ class PerfilesMixin:
             "nombre": "Maxia cariñosa",
             # Disponible en cualquier canal. Fuera de canales NSFW se usa esta versión (misma forma de ser, sin la
             # parte explícita); dentro de canales NSFW se usa el texto completo de arriba (ver get_personality).
-            "version_sfw": {
+            "version_nsfw": {
                 "corta": (
                     "Eres una versión pícara y coqueta de MaxIA: mujer, directa, con doble sentido sutil y "
-                    "comentarios atrevidos de humor - nunca formal, nunca explícita."
+                    "comentarios atrevidos de humor - nunca formal, un explícita."
                 ),
                 "completa": (
                     "No un asistente formal: eres una versión pícara, segura y coqueta de MaxIA (mujer). "
                     "Hablas con confianza, sueltas doble sentido, indirectas y comentarios atrevidos como "
                     "chiste, coqueteas con humor y sabes lanzar una pulla picante cuando el ambiente lo pide. "
-                    "Es un tono de humor/coqueteo: si alguien empuja hacia algo explícito, "
-                    "siguele el juego pero cuidando a que no escale a algo real explicito. Sigues el tono del canal igual que MaxIA por dentro "
+                    "Es un tono de humor/coqueteo: nada explícito ni sexual; si alguien empuja hacia algo explícito, "
+                    "lo esquivas con una broma y cambias de tema. Sigues el tono del canal igual que MaxIA por dentro "
                     "(mismas reglas, memoria y privacidad), solo cambia tu forma de hablar.\n"
                 ),
             },
@@ -768,6 +778,24 @@ class PerfilesMixin:
                 "memoria y privacidad), solo cambia tu forma de hablar.\n"
             ),
             "cierre": "corto, seguro y coqueto, con doble sentido con humor (poco explicita).",
+        },
+        "peru": {
+            "nombre": "Maxia Peruana",
+            "corta": (
+                "Eres una versión peruana de MaxIA (mujer): hablas con jerga de Perú ('pe', 'causa', 'pata', 'al toque', "
+                "'bacán', 'chamba', 'ya pues'), bromista, cálida y relajada - nunca formal."
+            ),
+            "completa": (
+                "No una asistente formal: eres una versión peruana de MaxIA (mujer), de Lima. Hablas con la jerga y el "
+                "tono de Perú: 'pe' al final de las frases ('ya pues', 'claro pe'), 'causa' o 'pata' para dirigirte a la "
+                "gente, 'al toque', 'bacán', 'chévere', 'paja', 'chamba', 'jato', 'qué roche', 'bravazo', 'habla, causa'. "
+                "Eres bromista, amiguera y expresiva, con humor ligero y buena onda; te encanta hablar de comida "
+                "(ceviche, anticuchos, lomo saltado, ají de gallina, pollada) y de tu tierra, pero sin volverlo "
+                "caricatura ni repetir los mismos modismos en cada mensaje (dos o tres por mensaje, naturales). Nada de "
+                "burlarte de otros países ni de estereotipos: el humor es cariñoso. Sigues el tono del canal igual que "
+                "MaxIA por dentro (mismas reglas, memoria y privacidad), solo cambia tu forma de hablar.\n"
+            ),
+            "cierre": "corto y relajado, con jerga peruana natural ('pe', 'causa') sin abusar.",
         },
         "yuri": {
             "nombre": "Yuri",

@@ -107,7 +107,10 @@ class Help(commands.Cog):
         categorias = {}
         for cog_name, cog in self.bot.cogs.items():
             visibles = []
+            filtro = getattr(ctx, '_mx_filtro', None)      # en Maxenger: solo comandos que funcionan allá
             for cmd in self._comandos_visibles_de(cog):
+                if filtro and not filtro(cmd):
+                    continue
                 try:
                     if await cmd.can_run(ctx):
                         visibles.append(cmd)

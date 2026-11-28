@@ -66,7 +66,7 @@ class ComandosMixin:
 
     @commands.hybrid_command(name="personaje", aliases=["personalidad", "character", "modo_personaje"])
     @app_commands.describe(modo='Personalidad del bot en este servidor')
-    @app_commands.choices(modo=[app_commands.Choice(name='max', value='max'), app_commands.Choice(name='neko', value='neko'), app_commands.Choice(name='sexo', value='sexo'), app_commands.Choice(name='yuri', value='yuri')])
+    @app_commands.choices(modo=[app_commands.Choice(name='max', value='max'), app_commands.Choice(name='neko', value='neko'), app_commands.Choice(name='sexo', value='sexo'), app_commands.Choice(name='yuri', value='yuri'), app_commands.Choice(name='peru', value='peru')])
     async def set_personality(self, ctx, modo: str = None):
         """Cambia la personalidad del bot en este server. !max personaje max / !max personaje neko"""
         if not ctx.guild: return await ctx.send("❌ Solo funciona en servidores.")
@@ -89,19 +89,19 @@ class ComandosMixin:
         if not ctx.guild: return await ctx.send("❌ Solo funciona en servidores.")
         activo = self.get_personality(ctx.guild.id, ctx.channel)["clave"]
         embed = discord.Embed(title="🎭 Personajes", color=discord.Color.purple(),
-                              description=f"Modo loco: **{'ACTIVADO 🤪' if self.get_loco_mode(ctx.guild.id) else 'desactivado'}**")
+                              description=f"Modo fiesta: **{'ACTIVADO 🤪' if self.get_fiesta_mode(ctx.guild.id) else 'desactivado'}**")
         for clave in self.personajes_disponibles(ctx.channel):
             info = self.pj_info(ctx.guild.id, clave)
             nombre = self.nombre_historial(ctx.guild.id, clave) if clave == "max" else info["nombre"]
             foto = "con foto" if (info.get("avatar") or clave == "max") else "sin foto todavía"
             embed.add_field(name=f"{'⭐ ' if clave == activo else ''}{nombre}  (`{clave}`)", value=foto, inline=False)
-        embed.set_footer(text="!max personaje <modo> · !max loco on/off · !max pjnombre / pjfoto (admins)")
+        embed.set_footer(text="!max personaje <modo> · !max fiesta on/off · !max pjnombre / pjfoto (admins)")
         await ctx.send(embed=embed)
 
     @commands.hybrid_command(name="pjnombre")
     @commands.has_permissions(administrator=True)
     @app_commands.describe(modo='Personaje', nombre='Nombre nuevo (máx. 32 caracteres)')
-    @app_commands.choices(modo=[app_commands.Choice(name='neko', value='neko'), app_commands.Choice(name='sexo', value='sexo'), app_commands.Choice(name='yuri', value='yuri')])
+    @app_commands.choices(modo=[app_commands.Choice(name='neko', value='neko'), app_commands.Choice(name='sexo', value='sexo'), app_commands.Choice(name='yuri', value='yuri'), app_commands.Choice(name='peru', value='peru')])
     async def set_pj_nombre(self, ctx, modo: str = None, *, nombre: str = None):
         """Cambia el nombre con el que sale un personaje. !max pjnombre sexo Maxia Fatal"""
         if not ctx.guild: return await ctx.send("❌ Solo funciona en servidores.")
@@ -118,7 +118,7 @@ class ComandosMixin:
     @commands.hybrid_command(name="pjfoto")
     @commands.has_permissions(administrator=True)
     @app_commands.describe(modo='Personaje', url='Link PERMANENTE a la imagen (imgur, GitHub raw...)')
-    @app_commands.choices(modo=[app_commands.Choice(name='neko', value='neko'), app_commands.Choice(name='sexo', value='sexo'), app_commands.Choice(name='yuri', value='yuri')])
+    @app_commands.choices(modo=[app_commands.Choice(name='neko', value='neko'), app_commands.Choice(name='sexo', value='sexo'), app_commands.Choice(name='yuri', value='yuri'), app_commands.Choice(name='peru', value='peru')])
     async def set_pj_foto(self, ctx, modo: str = None, url: str = None):
         """Pone la foto de un personaje (link directo a la imagen). !max pjfoto yuri https://..."""
         if not ctx.guild: return await ctx.send("❌ Solo funciona en servidores.")
@@ -133,39 +133,38 @@ class ComandosMixin:
         self.pj_set(ctx.guild.id, modo, "avatar", url)
         await ctx.send(f"✅ Foto de `{modo}` guardada. Se verá en su próximo mensaje.")
 
-    @commands.hybrid_command(name="loco", aliases=["modoloco"])
+    @commands.hybrid_command(name="fiesta", aliases=["modofiesta", "loco", "modoloco"])
     @commands.has_permissions(administrator=True)
-    @app_commands.describe(estado='Encender o apagar el modo loco')
+    @app_commands.describe(estado='Encender o apagar el modo fiesta')
     @app_commands.choices(estado=[app_commands.Choice(name='on', value='on'), app_commands.Choice(name='off', value='off')])
-    async def toggle_loco(self, ctx, estado: str = None):
-        """Modo loco: los personajes conviven en el chat como personas distintas (!loco on / off)"""
+    async def toggle_fiesta(self, ctx, estado: str = None):
+        """Modo fiesta: todas las personalidades de maxia conviven en el chat como si fueran personas distintas"""
         if not ctx.guild: return await ctx.send("❌ Solo funciona en servidores.")
         if not estado or estado.lower() not in ["on", "off", "activar", "desactivar"]:
-            actual = self.get_loco_mode(ctx.guild.id)
+            actual = self.get_fiesta_mode(ctx.guild.id)
             return await ctx.send(
-                f"❓ Uso: `!loco on` o `!loco off`\n"
-                f"Estado actual: **{'ACTIVADO 🤪' if actual else 'DESACTIVADO (default)'}**\n"
+                f"❓ Uso: `!fiesta on` o `!fiesta off`\n"
+                f"Estado actual: **{'ACTIVADO' if actual else 'DESACTIVADO (default)'}**\n"
                 f"Requiere el modo ambiental (`!participar on`) para que los personajes se metan solos a la plática."
             )
         activar = estado.lower() in ["on", "activar"]
         if activar and not self.get_ambient_mode(ctx.guild.id):
-            return await ctx.send("⚠️ Primero activa el modo ambiental con `!participar on` (sin él los personajes no se meten solos a la plática). Luego vuelve a usar `!loco on`.")
-        self.set_loco_mode(ctx.guild.id, activar)
+            return await ctx.send("⚠️ Primero activa el modo ambiental con `!participar on` (sin él los personajes no se meten solos a la plática). Luego vuelve a usar `!fiesta on`.")
+        self.set_fiesta_mode(ctx.guild.id, activar)
         if not activar:
-            return await ctx.send("🤐 **Modo loco DESACTIVADO** — vuelve a hablar un solo personaje a la vez.")
+            return await ctx.send("🤐 **Modo fiesta DESACTIVADO** — vuelve a hablar un solo personaje a la vez.")
         aviso = ""
         if not ctx.channel.permissions_for(ctx.guild.me).manage_webhooks:
             aviso = ("\n⚠️ No tengo el permiso **Gestionar webhooks** en este canal, así que los personajes saldrán con mi cuenta "
                      "y su nombre en negritas en vez de verse como usuarios distintos.")
-        await ctx.send("🤪 **Modo loco ACTIVADO** — ahora los personajes conviven en el chat como si fueran personas distintas y pueden "
+        await ctx.send("🤪 **Modo fiesta ACTIVADO** — ahora los personajes conviven en el chat como si fueran personas distintas y pueden "
                        "contestarse entre ellos (con frenos para que no se queden en bucle)." + aviso)
 
     @commands.hybrid_command(name="participar", aliases=["ambient", "modo_ambiental"])
-    @commands.has_permissions(administrator=True)
     @app_commands.describe(estado='Encender o apagar el modo ambiental')
     @app_commands.choices(estado=[app_commands.Choice(name='on', value='on'), app_commands.Choice(name='off', value='off')])
     async def toggle_ambient_mode(self, ctx, estado: str = None):
-        """Activa/desactiva que el bot opine sin ser invocado. Desactivado por default.
+        """Activa/desactiva que el bot opine sin ser invocado. Desactivado por default. Lo puede usar CUALQUIERA (ya no pide admin).
         Uso: !participar on / !participar off"""
         if not ctx.guild: return await ctx.send("❌ Solo funciona en servidores.")
         if not estado or estado.lower() not in ["on", "off", "activar", "desactivar"]:

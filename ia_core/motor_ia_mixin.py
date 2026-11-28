@@ -19,7 +19,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from PIL import Image
 
-from ia_core.config import MAX_PALABRAS_POR_DATO, _parece_rechazo_del_modelo, _extraer_campo_texto
+from ia_core.config import (
+    MAX_PALABRAS_POR_DATO, _parece_rechazo_del_modelo, _extraer_campo_texto,
+    AUTOLEARN_MIN_CHARS, AUTOLEARN_INTERVALO_USUARIO, AUTOLEARN_SOLO_SI_PARECE_DATO,
+)
 from ia_core.tools_schema import (
     TOOLS_DEFINITIONS,
     GEMINI_FUNCTION_DECLARATIONS,
@@ -29,6 +32,17 @@ from ia_core.tools_schema import (
 # GROQ_API_KEYS / GEMINI_API_KEYS se leen desde config, pero como aquí se
 # rota sobre ellas en vivo, se importan directo también:
 from ia_core.config import GROQ_API_KEYS, GEMINI_API_KEYS  # noqa: F401 (usadas dentro de los métodos)
+from ia_core.hora import hora_actual_texto
+
+
+# Frases que suelen traer un dato real y duradero de alguien (propio o de un tercero). Si el mensaje no toca
+# nada de esto, auto_learn_user_info ni gasta la llamada a la IA.
+_PARECE_DATO = re.compile(
+    r"\b(me\s+gust\w*|me\s+encant\w*|no\s+me\s+gust\w*|le\s+gust\w*|les\s+gust\w*|soy|tengo|trabaj\w*|estudi\w*|"
+    r"escuch\w*|jug\w*|odi\w*|am[oa]|favorit\w*|viv\w*|toc[oa]|prefier\w*|cumplea\w*|nac[ií]|a[ñn]os|colecciono|"
+    r"dibuj\w*|program\w*|cant[oa]|se\s+llama|me\s+llam\w*|lo\s+llam\w*)\b",
+    re.IGNORECASE,
+)
 
 
 class MotorIAMixin:
@@ -356,6 +370,7 @@ class MotorIAMixin:
                             images: list = None, author_id: int = 0, author_name: str = "", usar_tools: bool = True,
                             target_message: discord.Message = None, prioridad: str = "alta") -> tuple:
         if not images: images = []
+        system_instruction = f"{hora_actual_texto()}\n{system_instruction}"   # la IA siempre sabe la hora real
         inicio = time.monotonic()
         fallas_red = 0
 
@@ -573,10 +588,12 @@ class MotorIAMixin:
         429 normal de cuota sigue rotando keys dentro del mismo modelo, igual que antes."""
         if not GEMINI_API_KEYS: return None, None
         if not images: images = []
+        system_instruction = f"{hora_actual_texto()}\n{system_instruction}"   # la IA siempre sabe la hora real
 
         inicio = time.monotonic()
         fallas_red = 0
 
+        respuestas_vacias = 0   # 🛠️ respuestas bloqueadas/vacías: NO es culpa de la key, rotar las 9 keys solo gasta cuota
         num_keys = len(GEMINI_API_KEYS)
         num_modelos = len(GEMINI_MODELS_FALLBACK)
         orden_keys = [(self.gemini_active_idx + i) % num_keys for i in range(num_keys)]
@@ -634,6 +651,10 @@ class MotorIAMixin:
                                 if 'candidates' not in data or not data['candidates']:
                                     motivo = data.get('promptFeedback', data)
                                     print(f"⚠️ Gemini Key #{gemini_idx} [{modelo_actual}] - Sin candidates. Motivo: {str(motivo)[:300]}")
+                                    respuestas_vacias += 1
+                                    if respuestas_vacias >= 2:
+                                        print("🛑 [Gemini] Respuestas bloqueadas/vacías seguidas: no es la key, corto sin seguir rotando (ahorra cuota).")
+                                        return None, None
                                     continue
 
                                 parts = data['candidates'][0].get('content', {}).get('parts', [])
@@ -721,6 +742,10 @@ class MotorIAMixin:
                                 response_text = "".join(p.get('text', '') for p in parts if 'text' in p)
                                 if not response_text:
                                     print(f"⚠️ Gemini Key #{gemini_idx} [{modelo_actual}] - candidates sin texto ni functionCall utilizable.")
+                                    respuestas_vacias += 1
+                                    if respuestas_vacias >= 2:
+                                        print("🛑 [Gemini] Respuestas vacías seguidas: no es la key, corto sin seguir rotando (ahorra cuota).")
+                                        return None, None
                                     continue
                                 self.gemini_active_idx = pos
                                 self.gemini_active_model_idx = mpos
@@ -840,7 +865,10 @@ class MotorIAMixin:
             # ✅ Filtro ANTES de gastar una llamada a Groq:
             # - Mensajes muy cortos ("jaja", "ok", ":v", emoji) = casi nunca traen datos reales
             # - Mensajes que empiezan con comillas (dialogo/broma) = probablemente sarcasmo
-            if len(user_message.strip()) < 8:
+            if len(user_message.strip()) < max(8, AUTOLEARN_MIN_CHARS):
+                return
+            # 💸 Solo gasta llamada si el mensaje suena a dato personal/duradero (propio o de un tercero)
+            if AUTOLEARN_SOLO_SI_PARECE_DATO and not _PARECE_DATO.search(user_message):
                 return
             
             # Detectar bromas obvias: "Me encanta...", "Adoro...", comillas, etc.
@@ -851,6 +879,15 @@ class MotorIAMixin:
             ]
             if any(re.search(pattern, user_message.lower()) for pattern in broma_patterns):
                 return
+
+            # 💸 Máximo un intento de aprendizaje por persona cada AUTOLEARN_INTERVALO_USUARIO segundos
+            ult_aprendizaje = getattr(self, "_autolearn_ult", None)
+            if ult_aprendizaje is None:
+                ult_aprendizaje = self._autolearn_ult = {}
+            ahora_t = time.monotonic()
+            if ahora_t - ult_aprendizaje.get(user_id, -1e9) < AUTOLEARN_INTERVALO_USUARIO:
+                return
+            ult_aprendizaje[user_id] = ahora_t
 
             existing_profiles = self.load_user_profiles()
             existing_entry = existing_profiles.get(str(user_id), {})
