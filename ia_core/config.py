@@ -49,8 +49,8 @@ PROFILES_DIR = "server_profiles"
 # Antes era 5 (hasta 10 si se metía más gente) y por eso "se le olvidaba" lo que se acababa de hablar.
 # Ahora son 20 (hasta 40 si hay varias personas en la plática). Todo se puede cambiar desde el .env sin
 # tocar código. Súbelo si aún se le olvida; bájalo si Groq (el respaldo) empieza a quejarse de tokens.
-MEMORIA_CHAT_MIN_MENSAJES = _entero_env("MEMORIA_CHAT_MIN_MENSAJES", 12)
-MEMORIA_CHAT_MAX_MENSAJES = max(MEMORIA_CHAT_MIN_MENSAJES, _entero_env("MEMORIA_CHAT_MAX_MENSAJES", 24))
+MEMORIA_CHAT_MIN_MENSAJES = _entero_env("MEMORIA_CHAT_MIN_MENSAJES", 50)
+MEMORIA_CHAT_MAX_MENSAJES = max(MEMORIA_CHAT_MIN_MENSAJES, _entero_env("MEMORIA_CHAT_MAX_MENSAJES", 50))
 # Topes para que más memoria no se convierta en una factura de tokens: cada mensaje se recorta a este
 # largo, y si el total pasa el tope se descartan los MÁS VIEJOS (los recientes siempre se conservan).
 MEMORIA_CHAT_MAX_CHARS_MENSAJE = _entero_env("MEMORIA_CHAT_MAX_CHARS_MENSAJE", 700)
@@ -61,7 +61,7 @@ MEMORIA_CHAT_MAX_CHARS_TOTAL = _entero_env("MEMORIA_CHAT_MAX_CHARS_TOTAL", 5500)
 # - Ahora el límite es por PALABRAS (más natural, no corta a media palabra) y lo público se
 #   organiza en categorías/bloques, cada una con su propio cupo de datos guardados. Así una
 #   lista larga de música no le quita espacio a otras categorías.
-MAX_PALABRAS_POR_DATO = 70
+MAX_PALABRAS_POR_DATO = 100
 
 # ✅ Si el modelo se niega a aplicar una instrucción de memoria (en vez de fallar sin respuesta,
 # como cuando se agota la cuota) responde con una negación en texto normal — eso pasaba antes
@@ -100,7 +100,7 @@ def _extraer_campo_texto(response_text: str, etiqueta: str, max_palabras: int = 
     return valor
 CATEGORIAS_PUBLICAS = ["musica", "gustos", "odios", "trabajo", "personalidad", "otro"]
 MAX_FACTS_POR_CATEGORIA = {
-    "musica": 25,
+    "musica": 30,
     "gustos": 30,
     "odios": 20,
     "trabajo": 8,
@@ -125,7 +125,7 @@ ETIQUETAS_CATEGORIAS_PUBLICAS = {
 # adicciones), y orientación sexual / identidad de género (los pronombres normales sí se
 # guardan aparte en 'genero', esto es sobre etiquetas de orientación/identidad).
 PALABRAS_CONTENIDO_BLOQUEADO = [
-    # Sexual / pornografía
+"""    # Sexual / pornografía
     "porno", "pornografia", "pornografía", "masturba", "masturbación", "masturbacion",
     "sexo", "sexual", "sexuales", "eyacul", "orgasmo", "excita", "coger", "cogiendo",
     "desnud", "nudes", "onlyfans", "fetiche", "genitales", "pene", "vagina",
@@ -140,13 +140,15 @@ PALABRAS_CONTENIDO_BLOQUEADO = [
     # pronombres normales van aparte en 'genero' y no pasan por este filtro)
     "es gay", "es lesbiana", "es bisexual", "es trans", "es homosexual", "orientación sexual",
     "orientacion sexual", "es heterosexual",
+
+"""
 ]
 
 # El filtro busca cada palabra pegada al INICIO de una palabra (antes era una búsqueda de texto
 # suelta y "escoger"/"recoger" se bloqueaban por contener "coger", "vihuela" por "vih", etc.).
 # Las raíces como "suicid" o "masturba" siguen atrapando todas sus variantes (suicida, suicidio...).
 # Solo estas dos son demasiado cortas y se piden como palabra completa: "penetrar", "vihuela".
-_SOLO_PALABRA_COMPLETA = {"pene", "vih"}
+_SOLO_PALABRA_COMPLETA = {"", ""}
 _REGEX_CONTENIDO_BLOQUEADO = re.compile(
     "|".join(
         (rf"(?<!\w){re.escape(p)}(?!\w)" if p in _SOLO_PALABRA_COMPLETA else rf"(?<!\w){re.escape(p)}")
